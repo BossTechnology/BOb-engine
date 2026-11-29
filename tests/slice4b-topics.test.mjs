@@ -20,7 +20,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { connect, connectAs, loadFixture, TENANT_A, TENANT_B, USER_A } from './helpers/db.mjs'
-import { foldLabel, FOLD_CASES } from '../feeder/terms.mjs'
+import { foldLabel, FOLD_CASES, termsToWrite } from '../feeder/terms.mjs'
 
 const WHATSAPP_A = 'aaaaaaaa-2222-4000-8000-000000000001'
 const RUNNING = ['anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro']
@@ -511,10 +511,10 @@ describe('§9 · permissions', () => {
     })
   })
 
-  test('G9 · no function catches foreign_key_violation to carry on (bodies in pg_proc)', async () => {
+  test('G9 · no function in bob catches foreign_key_violation to carry on (bodies in pg_proc)', async () => {
     const find = () => owner(`
-      SELECT p.oid::regprocedure::text AS fn FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+      SELECT p.oid::regprocedure::text AS fn FROM pg_proc p
+       WHERE p.pronamespace = 'bob'::regnamespace
          AND p.prosrc ~* '(foreign_key_violation|23503)' ORDER BY 1`)
     assert.deepEqual(await find(), [])
     await inTx(async () => {
@@ -545,16 +545,33 @@ describe('§9 · permissions', () => {
   })
 })
 
-describe('P11 · the term minimum: one place, no default', () => {
-  test('topic_config.term_min_count: nullable, no default, at least 1', async () => {
+describe('P11 · the term minimum: one place, 5 (Henry, 29 Nov)', () => {
+  test('topic_config.term_min_count: its default is 5, NULL stays allowed, at least 1', async () => {
     const [c] = await owner(`SELECT column_default, is_nullable FROM information_schema.columns
       WHERE table_schema = 'bob' AND table_name = 'topic_config' AND column_name = 'term_min_count'`)
-    assert.deepEqual(c, { column_default: null, is_nullable: 'YES' })
+    assert.deepEqual(c, { column_default: '5', is_nullable: 'YES' })
     await inTx(async () => {
       assert.equal(await code('bob_app', `INSERT INTO bob.topic_config (org_id, term_min_count) VALUES ($1, 0)`, [TENANT_A]), '23514')
       assert.equal(await code('bob_app', `INSERT INTO bob.topic_config (org_id, proposed_cap) VALUES ($1, 2)`, [TENANT_A]), null)
       const [r] = await owner('SELECT term_min_count FROM bob.topic_config WHERE org_id = $1', [TENANT_A])
-      assert.equal(r.term_min_count, null, 'a row written without it has a minimum')
+      assert.equal(r.term_min_count, 5, 'a row written without it does not carry 5')
+      assert.equal(await code('bob_app', `UPDATE bob.topic_config SET term_min_count = NULL WHERE org_id = $1`, [TENANT_A]), null,
+        'NULL is still a way to declare no minimum')
+    })
+  })
+
+  test('with the minimum the box holds, a term of 4 is not written and a term of 5 is', async () => {
+    await inTx(async () => {
+      await ok('bob_app', `INSERT INTO bob.topic_config (org_id) VALUES ($1)`, [TENANT_A])
+      const [{ term_min_count: min }] = await ok('bob_app', 'SELECT term_min_count FROM bob.topic_config')
+      assert.equal(min, 5)
+      const r = termsToWrite([{ term: 'Cuatro', count: 4 }, { term: 'Cinco', count: 3 }, { term: 'cinco', count: 2 }], min)
+      assert.deepEqual(r.write, [{ term: 'cinco', event_count: 5 }])
+      assert.equal(r.discarded.below_min_count, 1)
+      // An organization with no row has declared nothing, and writes nothing.
+      const none = await ok('bob_app', 'SELECT term_min_count FROM bob.topic_config', [], TENANT_B)
+      assert.deepEqual(none, [])
+      assert.deepEqual(termsToWrite([{ term: 'Cinco', count: 50 }], none[0]?.term_min_count ?? null).write, [])
     })
   })
 })

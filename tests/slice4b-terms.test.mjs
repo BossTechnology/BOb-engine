@@ -5,9 +5,9 @@
 // and nothing calls termsToWrite yet.
 //
 // P11 a, Henry 29 Nov: the minimum is per organization, in
-// bob.topic_config.term_min_count. Its value is not decided. Undeclared, no
-// term is written: NULL is neither zero nor infinity (A-04), and there is no
-// default anywhere in the code.
+// bob.topic_config.term_min_count, default 5 there and nowhere else.
+// Undeclared, no term is written: NULL is neither zero nor infinity (A-04).
+// The value the database holds is exercised in tests/slice4b-topics.test.mjs.
 //
 // The comparison of foldLabel with bob.topic_label_norm runs against the
 // database, in tests/slice4b-topics.test.mjs.

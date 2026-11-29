@@ -4,10 +4,10 @@
 // here so that the writer, when it comes, does not invent them.
 //
 // The minimum (P11 a, Henry 29 Nov) is per organization and lives in one
-// place: bob.topic_config.term_min_count. Its value is not decided, and there
-// is no default here or anywhere: the caller passes the organization's value,
-// and NULL (undeclared) writes no term at all. How the feeder reads that value
-// is the drone's frontier (§12) and is not built.
+// place: bob.topic_config.term_min_count, whose default is 5 (Henry, 29 Nov).
+// There is no default here: the caller passes the organization's value, and
+// NULL (no row, or NULL declared) writes no term at all. How the feeder reads
+// that value is the drone's frontier (§12) and is not built.
 
 // The CHECK on proj_terms (§4.3): 1 to 64 characters, folded.
 export const TERM_MAX_LENGTH = 64
