@@ -135,8 +135,7 @@ BOb guarda texto de una conversación. Esto añade tres:
 - `topics.label`: la etiqueta que propuso el drone;
 - `topic_rejections.label_norm`: la etiqueta que el tope rechazó.
 
-*Recomendada:* las tres solo reciben texto **después de la redacción** (Presidio,
-D55), bajo RLS, y el contrato del drone lo dice. La base no puede comprobarlo, y
+*Recomendada:* las tres solo reciben texto **después de la redacción de D55**, bajo RLS, y el contrato del drone lo dice. La base no puede comprobarlo, y
 la CHECK de largo no impide guardar un correo o un teléfono que la redacción dejó
 pasar (§4.3). Que Henry diga si lo acepta, con qué retención (P12) y si quiere un
 filtro de forma en la base (por ejemplo, rechazar `@` y secuencias de siete
@@ -154,11 +153,21 @@ guarda un término por debajo, y se cuenta como descartado, §4.3) y la lectura
 aplica otra vez sobre la suma del marco. Sin declarar, no se escribe ningún
 término. El valor lo da Henry.
 
+El mínimo al escribir es por bucket de cinco minutos: un piso de privacidad
+que se acepta sabiendo que **subestima en marcos largos** (un término que sale
+una vez en cada uno de cien buckets no se guarda nunca, aunque sume cien en el
+día). La protección real es el mínimo al leer, sobre la suma del marco que se
+pide; el de escribir solo evita guardar lo que nunca debería estar.
+
 **P12 · Baja y retención.** «Nunca DELETE» deja el registro sin vía de baja, y
 `organizations` no cae en cascada a estas tablas (a diferencia de `text_rules`).
 *Recomendada:* las proyecciones se van con sus particiones a los 13 meses (C-14);
-`topic_rejections` se poda por `last_seen_at` a los 13 meses, por el mismo job
-que la retención; y la baja de una organización borra su registro con una
+`topic_rejections` se poda por `last_seen_at` a los 13 meses, con una función
+con nombre que corre como dueño (`bob.topic_rejections_prune`), y **no se
+aplica hasta que exista el temporizador de la aplicación** de la capa P5
+(`docs/p5-application-layer.md`, el que ya corre la reconciliación de
+fantasmas); hasta entonces no se poda nada, como la retención de las
+proyecciones antes de Slice 5; y la baja de una organización borra su registro con una
 función de baja con nombre, como dueño, nunca por un rol que corre. Ningún rol
 que corre gana DELETE. Que Henry diga si la baja es esa, y si la etiqueta de un
 tema retirado se borra antes.
@@ -305,8 +314,11 @@ CREATE TABLE bob.proj_terms (
   largo, y un rechazo del motor no es una fila. Por eso el alimentador pliega con
   la misma regla, y descarta, antes de escribir, lo que mide más de 64 o queda
   bajo el mínimo. Cuenta lo descartado por motivo (`term_too_long`,
-  `below_min_count`) y lo devuelve con sus otras cuentas de cada corrida
-  (contrato §8.6), sin guardar el texto. La CHECK queda como red, y un test
+  `below_min_count`), sin guardar el texto. **Son dos cuentas aparte del par
+  de §8.6 del contrato** (eventos sin mapear y refs sin resolver): no se suman
+  con ellas ni entre sí, y el test de §8.6 que afirma que ese par es cero no
+  cambia. Estas no tienen por qué ser cero: `below_min_count` es el mínimo
+  haciendo su trabajo. §8.6 gana una frase que lo dice (F-64). La CHECK queda como red, y un test
   prueba que el alimentador no la toca nunca (§10, G20).
 - **Cadenas sin registrar.** Un término que coincide con un alias registrado
   cuenta en su tema, no aquí. `term_list_version` dice con qué lista se decidió
@@ -453,9 +465,14 @@ para `bob_feeder`. En una transacción:
 2. si la etiqueta normalizada ya existe, devuelve su `id` cuando está
    `proposed` o `registered`. Cuando está `retired`, anota un rechazo
    `topic_retired` y devuelve NULL;
-3. si no existe, cuenta los `proposed` de la organización. Si está bajo el tope,
+3. si es un alias activo de un tema (§5.3), devuelve el `topic_id` de ese
+   alias cuando el tema está `registered` o `proposed`; si el tema está
+   `retired`, anota un rechazo `alias_collision` y devuelve NULL. Así el
+   trigger de colisión de §5.3 nunca salta desde esta función: la comprobación
+   va antes del INSERT;
+4. si no existe, cuenta los `proposed` de la organización. Si está bajo el tope,
    hace `INSERT … ON CONFLICT DO NOTHING` y devuelve el `id`;
-4. si no, anota un rechazo y devuelve NULL. **No lanza error.**
+5. si no, anota un rechazo y devuelve NULL. **No lanza error.**
 
 **La fila de rechazo** no necesita `topic_id`, porque el tema no existe:
 
@@ -465,7 +482,7 @@ CREATE TABLE bob.topic_rejections (
   id            BIGINT      GENERATED ALWAYS AS IDENTITY,
   label_norm    TEXT        NOT NULL,              -- texto redactado (P9)
   reason        TEXT        NOT NULL CHECK (reason IN
-                ('cap_reached','cap_not_declared','topic_retired')),
+                ('cap_reached','cap_not_declared','topic_retired','alias_collision')),
   cap           INTEGER,                           -- el tope que rigió
   first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -499,10 +516,15 @@ en lo que contó». No dice dónde. Esto es lo que propone esta spec, para Feder
 
 - `topic_config.term_list_version` sube en uno con cada cambio que mueve la
   lista del drone: un tema que entra o sale de `registered`, o un alias que se
-  crea, se retira o cambia `exact`. Lo sube un trigger.
-- **Nadie más la escribe.** `bob_app` tiene UPDATE sobre `topic_config` por
-  columna (`proposed_cap`, `term_min_count`), no de fila, y el trigger rechaza
-  además un cambio manual de `term_list_version` (G21).
+  crea, se retira o cambia `exact`. Lo sube un trigger `SECURITY DEFINER`, dueño
+  `bob_migrador`, porque el cambio que lo dispara lo hace `bob_app`, que no
+  tiene UPDATE sobre esa columna.
+- **Nadie más la escribe.** `bob_app` tiene INSERT y UPDATE sobre `topic_config`
+  por columna (`org_id`, `proposed_cap`, `term_min_count` para INSERT; las dos
+  últimas para UPDATE), nunca `term_list_version`. Un trigger de
+  `topic_config` rechaza además cualquier cambio de `term_list_version` que no
+  venga de la función de subida (la marca con una variable de transacción que
+  solo ella pone), así que no rechaza su propia subida (G21).
 - El drone empareja con una versión y la devuelve con lo que contó. Cada fila
   de `proj_topics_*` y de `proj_terms` la lleva en `term_list_version`.
 - **Un desfase se ve.** La lectura devuelve el motivo `term_list_stale` en toda
@@ -561,7 +583,7 @@ Sin recomendación: depende de lo que devuelva el drone por bucket (D55).
 |---|---|---|---|---|
 | `proj_topics_conversation`, `proj_topics_turn`, `proj_terms` | SELECT, INSERT, UPDATE, DELETE (PR-4) | SELECT | nada | **nada** |
 | `topics`, `topic_aliases` | nada directo | SELECT, INSERT, UPDATE | SELECT | **nada** |
-| `topic_config` | nada | SELECT, INSERT; UPDATE solo de `proposed_cap` y `term_min_count` | SELECT | **nada** |
+| `topic_config` | nada | SELECT; INSERT de `org_id`, `proposed_cap` y `term_min_count`; UPDATE de las dos últimas | SELECT | **nada** |
 | `topic_rejections` | nada directo | SELECT | SELECT | **nada** |
 | `topic_register_proposed()` | EXECUTE | nada | nada | nada |
 | `v_feeder_topic_map` (§12, si hace falta) | SELECT | nada | nada | nada |
@@ -607,8 +629,9 @@ contra un sabotaje. El sabotaje de cada uno va en
 | G17 | Voz sin `topics_turn`: `not_configured`, cifra NULL, nunca 0, y `drilldown_not_available:topics_turn` | mapear el tipo de canal | Sí |
 | G18 | Todo NULL o 0 que devuelve la lectura lleva al menos un motivo (UI-03) | quitar el motivo de `none_observed` | Sí |
 | G19 | Las transiciones de estado son las de §5.2; volver a `proposed` y cambiar `label` se rechazan | quitar el trigger | No |
-| G20 | El alimentador pliega y descarta antes de escribir: un término largo o bajo el mínimo no llega a la CHECK y sale en la cuenta de descartados | escribir sin plegar | Sí |
-| G21 | `bob_app` no cambia `term_list_version`, ni por columna ni por trigger | dar UPDATE de fila | No |
+| G20 | El alimentador pliega y descarta antes de escribir: un término largo o bajo el mínimo no llega a la CHECK y sale en su cuenta de descartados, aparte del par de §8.6 | escribir sin plegar | Sí |
+| G21 | `bob_app` no cambia `term_list_version` a mano, ni al insertar ni al actualizar; un alias que `bob_app` da de alta sí la sube | dar UPDATE de fila, o un trigger de subida que no es `SECURITY DEFINER` | No |
+| G23 | La función, con una etiqueta que es alias activo de otro tema, devuelve el `topic_id` de ese tema, o un rechazo `alias_collision` si está retirado; nunca un error | quitar la comprobación previa | No |
 | G22 | Un alias retirado se puede volver a dar de alta; un alias igual a la etiqueta de otro tema se rechaza, y al revés | la clave sobre `(org_id, alias_norm)` sin filtro | No |
 
 Un test de reconstrucción que pase por `bzzz-vecinos` no existe todavía para
@@ -627,7 +650,7 @@ Propuesta: construir ya lo que no depende de lo que devuelva el drone, con P1
 2. `bob.topic_register_proposed` y `bob.topic_rejections` (§6).
 3. El cambio del guard de permisos de `bob_app` para la configuración de clave
    compuesta (F-64).
-4. Los guards G5 (sobre `topic_aliases`), G6 a G13, G19, G21 y G22.
+4. Los guards G5 (sobre `topic_aliases`), G6 a G13, G19 y G21 a G23.
 
 Esto deja listo el lado que firma una persona: el registro, el tope y la lista
 con su versión. Ninguna proyección nueva, así que la cuenta de ocho no se mueve
@@ -670,7 +693,7 @@ un slice.
 Propuestas para el contrato, a Federico. Ninguna aceptada.
 
 - **F-64 · Once proyecciones, no ocho** (P1). Cambia, en el contrato, el
-  encabezado de §6, la fila «Exactly eight» de §10 y el texto de §8.3 y §8.6; en
+  encabezado de §6, la fila «Exactly eight» de §10 y el texto de §8.3 y §8.6 (que además gana una frase: las cuentas de descartados de `proj_terms` son aparte de su par, no se suman y no tienen por qué ser cero); en
   `tests/slice2-schema.test.mjs`, el encabezado literal que busca, `named.length,
   8` y `partitions.length, 8`; y la lista de `proj_ensure_partition`. Pasa por
   un estado de nueve. También cambia el guard de permisos de `bob_app` (§10 del
