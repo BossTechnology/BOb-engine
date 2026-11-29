@@ -34,6 +34,28 @@ node feeder/main.mjs --from 2026-11-01T00:00:00Z --to 2026-12-01T00:00:00Z
 node feeder/main.mjs --member-refs
 ```
 
+### The database login
+
+On the box the password is not in a URL: `BOB_FEEDER_ENV_FILE` names a `KEY=VALUE`
+file (the `secrets/feeder.env` that `generar-secretos-vecina.sh` leaves) holding
+`BOB_FEEDER_CLAVE=<password>`, and the connection is built from ordinary variables:
+
+| Variable | Default |
+|---|---|
+| `BOB_FEEDER_ENV_FILE` | required (unless a URL is given) |
+| `BOB_FEEDER_DB_HOST` | required with the file |
+| `BOB_FEEDER_DB_PORT` | `5432` |
+| `BOB_FEEDER_DB_NAME` | `postgres` |
+| `BOB_FEEDER_DB_USER` | `bob_feeder` |
+
+User and password are percent-escaped when the URL is built. A file that cannot be
+read, or has no `BOB_FEEDER_CLAVE` (or an empty one), is a `config_error` (exit 2)
+that names the variable and the file, never the password.
+
+`BOB_FEEDER_DB_URL_FILE` (a file holding the whole URL) and `BOB_FEEDER_DB_URL` stay
+as the alternative for a laboratory, and win over the file when set. Do not mount a URL
+with a password on the box: its isolation check refuses it.
+
 It prints one JSON line per event on stdout (`start`, `warning`, `step_done`,
 `step_failed`, `member_refs_failed`, `report`) and never a credential. Exit code
 `0` the run completed, `1` a step failed (the line says what to resume with),

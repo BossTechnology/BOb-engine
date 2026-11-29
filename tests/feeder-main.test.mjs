@@ -37,7 +37,7 @@ describe('configuration', () => {
 
   test('each of these missing is a ConfigError that names it', () => {
     for (const name of ['BOB_VECINOS_URL', 'BOB_VECINOS_TENANT', 'BOB_VECINOS_CA_FILE', 'BOB_VECINOS_CERT_FILE',
-      'BOB_VECINOS_KEY_FILE', 'BOB_FEEDER_DB_URL_FILE']) {
+      'BOB_VECINOS_KEY_FILE']) {
       const env = { ...ENV }; delete env[name]
       assert.throws(() => readConfig(env, readText), (e) => e instanceof ConfigError && e.message.includes(name), name)
     }
@@ -60,6 +60,67 @@ describe('configuration', () => {
     const env = { ...ENV }; delete env.BOB_FEEDER_DB_URL_FILE
     assert.equal(readConfig({ ...env, BOB_FEEDER_DB_URL: 'postgres://x' }, readText).dbUrl, 'postgres://x')
     assert.equal(readConfig({ ...ENV, BOB_FEEDER_DB_URL: 'postgres://x' }, readText).dbUrl, SECRET)
+  })
+})
+
+describe('the database login from a KEY=VALUE file (issue #76)', () => {
+  const PASS = 'p@ss/w:rd#1?x%y-not-real'
+  const BASE = { ...ENV }; delete BASE.BOB_FEEDER_DB_URL_FILE
+  const withFile = (extra = {}, files = {}) => {
+    const rt = (p) => (p in files ? files[p] : readText(p))
+    return [{ ...BASE, BOB_FEEDER_ENV_FILE: '/s/feeder.env', BOB_FEEDER_DB_HOST: 'db', ...extra },
+      rt]
+  }
+  const ENVFILE = { '/s/feeder.env': `# comment\nOTHER=1\nBOB_FEEDER_CLAVE=${PASS}\n` }
+
+  test('the URL is built from the pieces, with the defaults named in the docs', () => {
+    const [env, rt] = withFile({}, ENVFILE)
+    const u = new URL(readConfig(env, rt).dbUrl)
+    assert.equal(u.hostname, 'db'); assert.equal(u.port, '5432'); assert.equal(u.pathname, '/postgres')
+    assert.equal(decodeURIComponent(u.username), 'bob_feeder'); assert.equal(decodeURIComponent(u.password), PASS)
+  })
+
+  test('port, name and user come from their variables; user and password are escaped', () => {
+    const [env, rt] = withFile({ BOB_FEEDER_DB_PORT: '6543', BOB_FEEDER_DB_NAME: 'bob', BOB_FEEDER_DB_USER: 'bob feeder@x' }, ENVFILE)
+    const u = new URL(readConfig(env, rt).dbUrl)
+    assert.equal(u.port, '6543'); assert.equal(u.pathname, '/bob')
+    assert.equal(decodeURIComponent(u.username), 'bob feeder@x'); assert.equal(decodeURIComponent(u.password), PASS)
+    assert.ok(!readConfig(env, rt).dbUrl.includes(PASS), 'the raw password is not in the URL')
+  })
+
+  test('CRLF, quotes and spaces around the line do not change the password', () => {
+    const [env, rt] = withFile({}, { '/s/feeder.env': `BOB_FEEDER_CLAVE = "${PASS}"\r\n` })
+    assert.equal(decodeURIComponent(new URL(readConfig(env, rt).dbUrl).password), PASS)
+  })
+
+  test('an unreadable file, or one without the key or with an empty one, is a ConfigError that never prints the password', () => {
+    const cases = [
+      withFile({ BOB_FEEDER_ENV_FILE: '/s/missing.env' }, ENVFILE),
+      withFile({}, { '/s/feeder.env': `OTHER=${PASS}\n` }),
+      withFile({}, { '/s/feeder.env': 'BOB_FEEDER_CLAVE=\n' }),
+    ]
+    for (const [env, rt] of cases) {
+      assert.throws(() => readConfig(env, rt), (e) => e instanceof ConfigError &&
+        e.message.includes('BOB_FEEDER_ENV_FILE') && !e.message.includes(PASS))
+    }
+  })
+
+  test('the file without a host is a ConfigError that names BOB_FEEDER_DB_HOST; a bad port too', () => {
+    const [env, rt] = withFile({}, ENVFILE); delete env.BOB_FEEDER_DB_HOST
+    assert.throws(() => readConfig(env, rt), (e) => e instanceof ConfigError && e.message.includes('BOB_FEEDER_DB_HOST'))
+    const [e2, r2] = withFile({ BOB_FEEDER_DB_PORT: '99999' }, ENVFILE)
+    assert.throws(() => readConfig(e2, r2), (e) => e instanceof ConfigError && e.message.includes('BOB_FEEDER_DB_PORT'))
+  })
+
+  test('the full URL, if given, stays and wins: whoever used it before is not broken', () => {
+    const [env, rt] = withFile({ BOB_FEEDER_DB_URL: 'postgres://x' }, ENVFILE)
+    assert.equal(readConfig(env, rt).dbUrl, 'postgres://x')
+    assert.equal(readConfig({ ...env, BOB_FEEDER_DB_URL_FILE: '/s/feeder-db-url' }, rt).dbUrl, SECRET)
+  })
+
+  test('with nothing to connect with, the error names every way to give it', () => {
+    assert.throws(() => readConfig(BASE, readText), (e) => e instanceof ConfigError &&
+      ['BOB_FEEDER_ENV_FILE', 'BOB_FEEDER_DB_URL_FILE'].every((n) => e.message.includes(n)))
   })
 })
 
