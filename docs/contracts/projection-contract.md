@@ -1,20 +1,28 @@
 # BOb v1 · Projection read contract
 
-**Status: 0.5.3.** Henry signed 0.5.1 on Relevo task 6 (18 Nov). 0.5.2 and
-0.5.3 add corrections that building Slice 2 found and Henry accepted. BzzzBX
-route-plan task 3.7 implements against this version.
+**Status: 0.6, aceptado por Henry (29 nov).** Henry signed 0.5.1 on Relevo
+task 6 (18 Nov). 0.5.2 and 0.5.3 add corrections that building Slice 2 found
+and Henry accepted. On 29 Nov Henry accepted 0.6 himself instead of waiting for
+Federico: «contrato 0.6 «aceptado por Henry»» and «slice 3 «aceptado por
+Henry»». BzzzBX route-plan task 3.7 implements against this version.
 
-**Proposed 0.6 (Slice 3), not accepted yet.** The text below is what Slice 3
-was built against (BOb-engine#40, spec `docs/slice-3-absent-not-zero.md`,
-amendments F-28 to F-34, F-38, F-39). It goes into the sections it names when
-Federico accepts it on Relevo task 6. Until then the version stays 0.5.3.
-Marked **[PROPOSED 0.6]** where it lands. The three points that needed Henry
-were decided by him on 25 Nov; each is marked **[DECIDED · Henry, 25 Nov]**.
+**In 0.6, each item marked «0.6, aceptado por Henry (29 nov)»:** F-28 to F-34,
+F-38, F-39 and F-41 (Slice 3, BOb-engine#40, spec
+`docs/slice-3-absent-not-zero.md`); F-61 (the mechanical weight) and what
+Slice 4 proposed (F-60, the figure of the MECA cell, and the panel's
+vocabulary: `accounting_gap`, `blend_source_absent:orga` and `:meca`,
+`blend_partial`, `blended`), whose text is in
+`Documentation/contract-amendments.md`, "Slice 4 · Sentiment, built"; and the
+Slice 3 §10 clarification of the per-actor zero. The text below is what Slice 3
+was built against. The three points that needed Henry were decided by him on
+25 Nov; each is marked **[DECIDED · Henry, 25 Nov]**. Where the 0.6 text lands
+it is marked **[0.6, accepted by Henry 29 Nov]**.
 
-**How this version stands** (Henry, 25 Nov: «Sí, fusionar igual»). If
-Federico has not accepted by the Monday 30 Nov window, BOb-engine#40 merges with
-this block as **0.6 proposed, accepted by Henry**. The header stays at 0.5.3
-until Federico accepts. Anything he changes comes back later as a migration.
+**Whatever Federico changes later arrives as a migration**, as was done for
+Slice 3 (Henry, 25 Nov: «Sí, fusionar igual»). F-62 (the rule from RUM signals
+to a MECA state) is **not** in 0.6; it stays Federico's. Henry's relayed
+decision of 29 Nov: «F-62 enters with the same mark if Federico doesn't deliver
+it in time».
 
 - **F-28 · §5, §8 · Liveness and the observed zero.** Liveness has two sources
   for one bucket of one channel: **traffic** (an interaction with activity in
@@ -89,13 +97,14 @@ until Federico accepts. Anything he changes comes back later as a migration.
 - **F-41 is in 0.6** (**[DECIDED · Henry, 25 Nov]**: «Dentro de 0.6», no
   separate 0.5.4). Federico accepted it on task 6 on 23 Nov: `first_seen` and
   `last_seen` fall inside the frame, the CHECK stays, and the sweep is daily,
-  off each organization's peak. Its text is the **[PROPOSED, F-41]** block
-  below.
+  off each organization's peak. Its text is the **[0.6, accepted by Henry 29 Nov]** block
+  below (was proposed; superseded by Henry's decision of 29 Nov: 0.6 accepted).
 - **Merging before Federico accepts** (**[DECIDED · Henry, 25 Nov]**: «Sí,
-  fusionar igual»): see "How this version stands" at the top of this block.
+  fusionar igual»): superseded by Henry's decision of 29 Nov: 0.6 accepted;
+  see the status block at the top.
 
 **F-41, part of 0.6** (P5 Q6 (a), Henry, 2026-11-21; accepted by Federico on
-23 Nov; in 0.6 by Henry's decision of 25 Nov). Marked **[PROPOSED, F-41]**
+23 Nov; in 0.6 by Henry's decision of 25 Nov). Marked **[0.6, accepted by Henry 29 Nov]**
 where it lands, in §7.2, §7.3a, §7.4 and §10:
 - **§7.2, §7.3a.** The reconciliation's window no longer reads the truth
   store. The feeder container calls `member_refs_seen(frame)` and stages what
@@ -1125,7 +1134,7 @@ a ninth projection. It never applied to route B.
 - ~~It runs **as `bob_app`**, on a schedule, over a window: it asks the truth
   store which member refs (`m:…`) were seen in the window, and creates a ghost
   for each one that resolves to no actor in `actor_external_refs`.~~
-  **[PROPOSED, F-41]** It runs in two halves (P5 Q6 (a), Henry, 2026-11-21).
+  **[0.6, accepted by Henry 29 Nov]** It runs in two halves (P5 Q6 (a), Henry, 2026-11-21).
   - **The feeder** asks the truth store which member refs (`m:…`) were seen,
     through `member_refs_seen` (§7.3a), and stages them in
     `bob.member_refs_seen`: one row per channel, ref and window it asked
@@ -1143,8 +1152,7 @@ a ninth projection. It never applied to route B.
 - The question goes through a named interface, `member_refs_seen(frame)`
   (13 Nov, O6; §7.3a), so BOb still never knows which truth store it runs
   against.
-- ~~**No new table. No change to the feeder's grants.**~~ **[PROPOSED,
-  F-41]** One new table, `bob.member_refs_seen`, and one new grant: INSERT for
+- ~~**No new table. No change to the feeder's grants.**~~ **[0.6, accepted by Henry 29 Nov]** One new table, `bob.member_refs_seen`, and one new grant: INSERT for
   `bob_feeder` on that table alone. Row-level security by `org_id` as on
   every tenant table. `bob_app` holds SELECT and DELETE on it, and no other
   role holds anything. **No dependence on Slice 8's bus.** With the bus as the source there would be no ghosts for most of v1,
@@ -1154,19 +1162,19 @@ a ninth projection. It never applied to route B.
   line above rules out, and a window starting exactly at the previous end
   misses a member ref that arrives late (voice is ~10 minutes behind, §4.1).
 - **The window trails and overlaps** **[PROPOSED, H3]**. Each run asks for
-  `[now − (interval + L), now]`, **[PROPOSED, F-41]** reading it from
+  `[now − (interval + L), now]`, **[0.6, accepted by Henry 29 Nov]** reading it from
   `bob.member_refs_seen` (a staged row is in the window when its
   `last_seen` is at or after the start and its `first_seen` at or before the
   end), where `interval` is the schedule and `L` the
   largest declared `lag_seconds` among the tenant's channels. Ghost creation is
   idempotent on `(org_id, ref)`, so the overlap costs a repeated question and
   nothing else. No cursor is stored.
-- **[PROPOSED, F-41] The feeder stages that trailing window at least as often
+- **[0.6, accepted by Henry 29 Nov] The feeder stages that trailing window at least as often
   as `bob_app` reconciles.** The reconciliation consumes only the staged rows
   inside its own window, so a row staged after that window has moved past it
   waits for the sweep, which may be days later. Staging less often than the
   reconciliation runs therefore delays ghosts; it loses none.
-- **[PROPOSED, F-41] Each staging run leaves a mark.** The feeder writes one
+- **[0.6, accepted by Henry 29 Nov] Each staging run leaves a mark.** The feeder writes one
   row per tenant per run in `bob.member_refs_runs`, in the same transaction as
   its last batch, even when it staged nothing. An empty `member_refs_seen` then
   means "seen nothing", not "not run", and the box check warns when a
@@ -1177,7 +1185,7 @@ a ninth projection. It never applied to route B.
 - **A slower sweep covers what the trailing window cannot**: a run missed for
   longer than its window, a channel whose lag was raised, a tenant's first
   run. It asks over the whole retention window (C-14) on a slower schedule.
-  **[PROPOSED, F-41]** It reads the staged rows over that window, and deletes
+  **[0.6, accepted by Henry 29 Nov]** It reads the staged rows over that window, and deletes
   the staged rows last seen before it without creating a ghost. The feeder
   stages the sweep's window on the same slower schedule.
   Its schedule, and whether `member_refs_seen` over thirteen months is cheap
@@ -1185,7 +1193,7 @@ a ninth projection. It never applied to route B.
 
 What stays from 0.4:
 - **The feeder still never creates an actor.** It stays ~~read-only on~~
-  **[PROPOSED, F-41]** without any grant on `actors` (it reads the map through
+  **[0.6, accepted by Henry 29 Nov]** without any grant on `actors` (it reads the map through
   its view).
   A guard asserts that the reconciliation can never produce a non-`user` actor
   (§10).
@@ -1263,7 +1271,7 @@ contract, the application still never knows which truth store it runs against.
 New in 0.5, for O4; ruled its own interface on 13 Nov (O6), **a fourth
 deliverable of 3.7**:
 
-**[PROPOSED, F-41] Who calls it.** The feeder, in its container, with its
+**[0.6, accepted by Henry 29 Nov] Who calls it.** The feeder, in its container, with its
 read-only ClickHouse role (P5 §5.2 keeps the BOb application off
 `bzzz-data`). It stages the output in `bob.member_refs_seen` for the
 reconciliation of §7.2 (P5 Q6 (a), Henry, 2026-11-21). The frame, the output
@@ -1282,7 +1290,7 @@ Why not `affected_members` with the filter left out (Federico, 13 Nov):
 - **The deciding reason is what `affected_members` is for.** It sits on the
   reveal path: it answers "who was affected" for a person looking at a panel,
   under A-11/A-12 and the ID-04 audit trail. The reconciliation is an
-  unattended scheduled job ~~running as `bob_app`~~ **[PROPOSED, F-41]**
+  unattended scheduled job ~~running as `bob_app`~~ **[0.6, accepted by Henry 29 Nov]**
   whose question the feeder asks. Those should not be the same
   door. A narrow interface that returns refs and nothing else exposes less,
   which is what a job that runs unwatched should have.
@@ -1298,7 +1306,7 @@ The cost is the fourth deliverable on 3.7, and nothing else.
 ### 7.4 What the feeder reads from BOb
 
 Exactly two views. Anything more is a finding about this contract.
-**[PROPOSED, F-41]** Unchanged by §7.2's staging table: the feeder writes it
+**[0.6, accepted by Henry 29 Nov]** Unchanged by §7.2's staging table: the feeder writes it
 and cannot read it.
 
 - **`v_feeder_channel_map`** (exists): `channel_id`, `org_id`, `tenant_slug`,
@@ -1638,8 +1646,8 @@ Each one is seen failing on purpose before it is trusted, and recorded in
 | **Lag not declared** | every channel with `lag_seconds IS NULL` | The fixture's undeclared channel (`roster.sql:36`) gets rows written and none sealed, and Slice 2's report counts it (O1) |
 | Closing is ORGA | `proj_sentiment` | A `meca` row with `closing_count > 0` is refused |
 | Rung pairs with type | `proj_actor_metrics` | A `user` row with `'not_applicable'`, a non-`user` row with any other rung, and an `actor_type` that differs from the actor's are each refused |
-| Ghost path | the reconciliation of §7.2 | Given agent, ASA and member refs that resolve to nothing, it creates actors for member refs only, all at rung `ghost`, and never a non-`user` actor. It finds them through `member_refs_seen` (§7.3a), with the feeder's counts at zero for member refs. **[PROPOSED, F-41]** Through the rows the feeder staged in `bob.member_refs_seen`, which it deletes as it consumes them; a row past retention is deleted by the sweep with no ghost |
-| **Staged refs** **[PROPOSED, F-41]** | every table `bob_feeder` can insert into and cannot read | Holds exactly: INSERT for `bob_feeder`, SELECT and DELETE for `bob_app`, nothing for any other role, on the table or any column. As `bob_feeder`, SELECT, UPDATE, DELETE and TRUNCATE are refused, and a row under another tenant's claim, or naming another tenant's channel, is refused. An INSERT grant on `actors` to the feeder is reported (Q13) |
+| Ghost path | the reconciliation of §7.2 | Given agent, ASA and member refs that resolve to nothing, it creates actors for member refs only, all at rung `ghost`, and never a non-`user` actor. It finds them through `member_refs_seen` (§7.3a), with the feeder's counts at zero for member refs. **[0.6, accepted by Henry 29 Nov]** Through the rows the feeder staged in `bob.member_refs_seen`, which it deletes as it consumes them; a row past retention is deleted by the sweep with no ghost |
+| **Staged refs** **[0.6, accepted by Henry 29 Nov]** | every table `bob_feeder` can insert into and cannot read | Holds exactly: INSERT for `bob_feeder`, SELECT and DELETE for `bob_app`, nothing for any other role, on the table or any column. As `bob_feeder`, SELECT, UPDATE, DELETE and TRUNCATE are refused, and a row under another tenant's claim, or naming another tenant's channel, is refused. An INSERT grant on `actors` to the feeder is reported (Q13) |
 | No namespace literal | every tracked file (`git ls-files`, as the naming test does) | No code path builds a ref with a literal namespace; namespaces come from `channels.source_key` or the deployment record (Q14) |
 | Unmapped is counted, by route | the reference feeder over the fixture | Both returned counts are zero. Then three injections, one at a time: an unmappable event moves only the route A count; an agent ref with no actor moves only the route B count; a member ref with no actor moves neither (Q12, O4) |
 | `affected_members` count equality | 3.7's endpoint over a frame | Member interaction rows plus anonymous interactions equal the cell's interaction count for the same frame (Q15, O5). The distinct-member figure the panel shows is not part of the equality |
