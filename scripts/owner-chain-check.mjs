@@ -17,6 +17,9 @@
 //    is left to anyone but bob_migrador, and no SECURITY DEFINER function
 //    lost what it uses: one outside bob that reads bob, or one in bob that
 //    calls a function outside it.
+// V. What Bzzz's V15 refuses in the alta (bzzz 3bb0f5f, c411413, b83c4e4):
+//    no SECURITY DEFINER function outside bob that runs as a role that is not
+//    bob's and reaches bob. Discovered from pg_proc, never a list.
 // F. bob_migrador's footprint outside bob, discovered from the catalogs: role
 //    attributes, memberships both ways, and every object it owns or holds a
 //    privilege on, in any database, must be exactly what P gives it.
@@ -137,8 +140,10 @@ for (const round of [2]) {
 }
 await admin.query(`ALTER ROLE bob_migrador PASSWORD '${PASSWORD}'`)
 
-// Nothing in bob is left to anyone but bob_migrador.
-const { rows: notHanded } = await admin.query(`
+// Nothing in bob is left to anyone but bob_migrador: every relation, function,
+// type and the schema itself, discovered from the catalogs.
+async function notHandedOver(client) {
+  const { rows } = await client.query(`
   SELECT pg_describe_object(classid, objid, objsubid) AS what, pg_get_userbyid(owner) AS owner FROM (
     SELECT 'pg_class'::regclass AS classid, c.oid AS objid, 0 AS objsubid, c.relowner AS owner
       FROM pg_class c WHERE c.relnamespace = 'bob'::regnamespace
@@ -146,6 +151,9 @@ const { rows: notHanded } = await admin.query(`
     UNION ALL SELECT 'pg_type'::regclass, t.oid, 0, t.typowner FROM pg_type t WHERE t.typnamespace = 'bob'::regnamespace
     UNION ALL SELECT 'pg_namespace'::regclass, n.oid, 0, n.nspowner FROM pg_namespace n WHERE n.nspname = 'bob'
   ) o WHERE owner <> 'bob_migrador'::regrole`)
+  return rows
+}
+const notHanded = await notHandedOver(admin)
 for (const r of notHanded) findings.push(`after the hand-over, ${r.what} is still ${r.owner}'s`)
 console.log(`== hand-over: ${notHanded.length} object(s) in bob not bob_migrador's`)
 
@@ -194,6 +202,78 @@ async function definerCallsOut(client) {
 for (const r of await definerCallsOut(admin)) {
   findings.push(`${r.fn} is SECURITY DEFINER, runs as ${r.owner}, and calls ${r.callee}, which ${r.owner} cannot execute`)
 }
+
+// ── V · what Bzzz's V15 refuses ────────────────────────────────────────────
+// Bzzz's alta (scripts/generar-secretos-vecina.sh) runs V13 to V15
+// (scripts/vecinas-conf.sh, conf_sql_vecina) inside its rehearsal, after the
+// hand-over, and refuses the alta on any finding. Its two SECURITY DEFINER
+// looks, with ESQUEMAS=bob and bob's roles (bob, bob_*), here:
+//   texto:  a SECURITY DEFINER function outside bob whose body, SQL body or
+//           SET search_path names bob, owned by a role that is not bob's. V15
+//           asks this of superusers and members of pg_read_all_data or
+//           pg_write_all_data; here every owner that is not bob's counts (on a
+//           box postgres is not a superuser, and V15 still finds it through
+//           efecto below). A name built at run time with EXECUTE is not seen.
+//   efecto: a role that is not bob's and not a superuser, owner of some
+//           SECURITY DEFINER function outside bob, that can reach something in
+//           bob (a relation through its ACL, a column, PUBLIC or a role it
+//           inherits, or being a member of its owner; or EXECUTE on a function
+//           in bob). A trigger or a policy bob_migrador puts on its own tables
+//           would then run as that role. Bzzz's query, word for word.
+// Febor's B6, 29 Nov 2026 (Bzzz 8e7b793): both fired on
+// public.bob_autobotz_record_verification, postgres's.
+async function v15(client) {
+  const { rows } = await client.query(`
+    WITH own AS (SELECT ARRAY['bob']::text[] AS e),
+         r AS (SELECT oid FROM pg_roles WHERE rolname = 'bob' OR rolname LIKE 'bob\\_%'),
+         ownns AS (SELECT n.oid FROM pg_namespace n, own WHERE n.nspname = ANY (own.e))
+    SELECT 'texto' AS look, p.oid::regprocedure::text AS fn, pg_get_userbyid(p.proowner) AS owner,
+           NULL::text AS reaches
+      FROM pg_proc p
+     WHERE p.prosecdef AND p.pronamespace NOT IN (SELECT oid FROM ownns)
+       AND p.proowner NOT IN (SELECT oid FROM r)
+       AND (concat_ws(' ', p.prosrc, pg_get_function_sqlbody(p.oid)) ~* '(^|[^a-z0-9_$])"?bob"?\\s*\\.'
+            OR EXISTS (SELECT 1 FROM unnest(p.proconfig) c WHERE c ~* '^search_path=(.*[ ,"])?bob([ ,"]|$)'))
+    UNION ALL
+    SELECT 'efecto', d.n || ' SECURITY DEFINER function(s) outside bob', o.rolname, array_to_string(g.objs, ', ')
+      FROM (SELECT p.proowner AS rol, count(*) AS n FROM pg_proc p
+             WHERE p.prosecdef AND p.pronamespace NOT IN (SELECT oid FROM ownns)
+             GROUP BY p.proowner) d
+      JOIN pg_roles o ON o.oid = d.rol AND NOT o.rolsuper AND o.oid NOT IN (SELECT oid FROM r)
+      CROSS JOIN LATERAL (SELECT array_agg(x.obj ORDER BY x.obj) AS objs FROM (
+            SELECT n.nspname || '.' || c.relname AS obj
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.oid IN (SELECT oid FROM ownns) AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+               AND has_schema_privilege(o.oid, n.oid, 'USAGE')
+               AND (pg_has_role(o.oid, c.relowner, 'USAGE')
+                    OR EXISTS (SELECT 1 FROM aclexplode(c.relacl) a
+                                WHERE CASE WHEN a.grantee = 0 THEN true ELSE pg_has_role(o.oid, a.grantee, 'USAGE') END
+                                  AND a.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'))
+                    OR EXISTS (SELECT 1 FROM pg_attribute t CROSS JOIN LATERAL aclexplode(t.attacl) a
+                                WHERE t.attrelid = c.oid AND t.attacl IS NOT NULL
+                                  AND CASE WHEN a.grantee = 0 THEN true ELSE pg_has_role(o.oid, a.grantee, 'USAGE') END
+                                  AND a.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')))
+            UNION ALL
+            SELECT n.nspname || '.' || f.proname || '()'
+              FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
+             WHERE n.oid IN (SELECT oid FROM ownns)
+               AND (f.proacl IS NOT NULL
+                    OR NOT (pg_has_role(o.oid, 'pg_read_all_data', 'USAGE') OR pg_has_role(o.oid, 'pg_write_all_data', 'USAGE')))
+               AND has_schema_privilege(o.oid, n.oid, 'USAGE') AND has_function_privilege(o.oid, f.oid, 'EXECUTE')) x) g
+     WHERE g.objs IS NOT NULL
+     ORDER BY 1, 2`)
+  return rows
+}
+console.log("== V · what Bzzz's V15 refuses")
+const v15Rows = await v15(admin)
+for (const r of v15Rows) {
+  const msg = r.look === 'texto'
+    ? `V15 (texto): ${r.fn} is SECURITY DEFINER of ${r.owner} and names bob: a trigger or a policy of bob_migrador would run as ${r.owner}. Move it into bob`
+    : `V15 (efecto): ${r.owner} owns ${r.fn} and can reach ${r.reaches}: a trigger or a policy of bob_migrador would run as ${r.owner}`
+  findings.push(msg)
+  console.log(`FAIL ${msg}`)
+}
+console.log(`     ${v15Rows.length} V15 finding(s)`)
 
 const owner = new pg.Client({ connectionString: as('bob_migrador', PASSWORD) }); await owner.connect()
 const PG16 = Number((await admin.query('SHOW server_version_num')).rows[0].server_version_num) >= 160000
@@ -296,6 +376,27 @@ const checks = [
   ['a new month of a projection is created (bob.proj_ensure_partition, as the feeder calls it)',
     await applies(`SELECT bob.proj_ensure_partition('bob.proj_metric_counts'::regclass, '2099-01-01')`)],
 ]
+// V15's guard sees, in a rolled-back transaction, a SECURITY DEFINER function
+// outside bob that names bob: one of postgres's (not a superuser on the box's
+// image) and one of supabase_admin's (a superuser). PL/pgSQL, so the body is
+// not resolved at creation time.
+for (const [who, client] of [['postgres', admin], ['supabase_admin', sa]]) {
+  await client.query('BEGIN')
+  let seen = false
+  try {
+    await client.query(`CREATE FUNCTION public.o3_v15_selfcheck() RETURNS int LANGUAGE plpgsql SECURITY DEFINER
+                          SET search_path = pg_catalog AS $$ BEGIN PERFORM 1 FROM bob.organizations; RETURN 1; END $$`)
+    seen = (await v15(client)).some((r) => r.look === 'texto' && r.fn.startsWith('o3_v15_selfcheck(') && r.owner === who)
+  } catch (e) { console.log(`     (${who}: ${e.message})`) }
+  finally { await client.query('ROLLBACK') }
+  checks.push([`a SECURITY DEFINER function of ${who} outside bob that names bob is seen (V15)`, seen])
+}
+// The hand-over check sees a relation in bob that is not bob_migrador's.
+await sa.query('BEGIN')
+await sa.query('ALTER TABLE bob.organizations OWNER TO postgres')
+const handBack = await notHandedOver(sa)
+await sa.query('ROLLBACK')
+checks.push(['a relation in bob owned by postgres is seen', handBack.some((r) => /organizations/.test(r.what) && r.owner === 'postgres')])
 // The definer guard sees a call bob_migrador cannot make.
 await sa.query('BEGIN')
 await sa.query('REVOKE EXECUTE ON FUNCTION public.bob_grant_projection(regclass) FROM bob_migrador')
