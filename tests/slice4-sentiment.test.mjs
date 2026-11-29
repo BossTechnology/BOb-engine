@@ -1,5 +1,5 @@
 // Slice 4 · sentiment, against docs/slice-4-sentiment.md §8 (tests 1 to 21)
-// and §9 (D55, signed by Henry on BOB-14: tests 22 and 23, at the end of this
+// and §9 (D55, signed by Henry on Relevo task 14: tests 22 and 23, at the end of this
 // file). Each guard was seen failing before it was trusted: first against
 // the chain without the Slice 4 migrations, then by sabotage. The table is in
 // contract-amendments.md, "Slice 4 · built".
@@ -676,7 +676,7 @@ describe('Security', () => {
 })
 
 // ── D55 · tests 22 and 23, and the switch's guards ────────────────────────
-// D55, signed by Henry on BOB-14: the `sentimiento` switch is turned on only
+// D55, signed by Henry on Relevo task 14: the `sentimiento` switch is turned on only
 // with the customer's written acceptance, and the signature turns nothing on.
 // So the switch is off unless a row of bob.sentiment_switch says on, with the
 // reference of that acceptance. Off, the channel's ORGA cell and its three

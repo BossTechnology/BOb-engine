@@ -93,6 +93,20 @@ SELECT c.org_id, c.id, unnest(v.caps)
   ) v(clave, caps) ON v.clave = c.source_key
  WHERE (c.config ->> 'bob_demo') = 'true';
 
+-- D55-a: el interruptor de sentimiento está apagado si ninguna fila dice
+-- encendido, y encenderlo pide la referencia de la aceptación escrita del
+-- cliente. Esta es una caja de laboratorio con datos inventados, sin cliente:
+-- la referencia lo dice. Se enciende en los canales demo que declaran
+-- orga_conversation, leídos de sus declaraciones.
+INSERT INTO bob.sentiment_switch AS s (org_id, channel_id, switched_on, acceptance_ref)
+SELECT k.org_id, k.channel_id, true, 'demo-laboratorio-sin-cliente'
+  FROM bob.channel_capabilities k
+  JOIN bob.channels c ON c.id = k.channel_id
+ WHERE k.capability = 'orga_conversation'
+   AND c.source_key LIKE 'demo-%' AND (c.config ->> 'bob_demo') = 'true'
+ON CONFLICT (org_id, channel_id) DO UPDATE
+   SET switched_on = true, acceptance_ref = EXCLUDED.acceptance_ref;
+
 -- Quién está en cada canal (channel_actor_mix). Lo que no está, cuenta cero
 -- por declaración.
 INSERT INTO bob.channel_actor_mix AS m (org_id, channel_id, actor_type, present)

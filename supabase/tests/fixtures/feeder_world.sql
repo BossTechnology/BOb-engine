@@ -58,3 +58,14 @@ INSERT INTO actor_ref_history (org_id, ref, actor_id, identity_rung, valid_from)
    'aaaaaaaa-5555-4000-8000-000000000003', 'identified', '2026-01-01 00:00:00+00'),
   ('bbbbbbbb-0000-4000-8000-000000000002', 'm:b001',
    'bbbbbbbb-5555-4000-8000-000000000003', 'identified', '2026-01-01 00:00:00+00');
+
+-- D55-a: the sentimiento switch is off unless a row says on, with the
+-- reference of the customer's written acceptance. In this world every channel
+-- that declares orga_conversation has it on, found from the declarations, not
+-- listed. The reference is invented. tests/slice4-sentiment.test.mjs turns it
+-- off where it needs to.
+INSERT INTO sentiment_switch (org_id, channel_id, switched_on, acceptance_ref)
+SELECT k.org_id, k.channel_id, true, 'aceptacion-demo-0001'
+  FROM channel_capabilities k
+ WHERE k.capability = 'orga_conversation'
+ON CONFLICT (org_id, channel_id) DO NOTHING;
