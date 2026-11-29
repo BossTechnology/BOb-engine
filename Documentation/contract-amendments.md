@@ -5046,6 +5046,7 @@ that made the store hang now fail by a test timeout):
 | mutual TLS | the agent sends no client certificate | the store suite (31 tests) |
 | a tenant is never asked for | the store adds `tenant` | the fake answers 400, as the service does |
 | paging | cursor not sent; same cursor accepted twice; page limit fixed at 100 | the 1 200-event paging test; the loop guard; the 250-source watermark |
+| paging, one instant split across pages | dedupe by event time instead of `clave` | the 26-event test with eleven events at one instant and a page of 4 (seen failing, 28 Nov) |
 | windows | window fixed at one day; no rounding out to the grain | the six-hour and the off-grain tests |
 | watermark | maximum instead of minimum; unexpected source counted; no row guessed | the watermark tests |
 | retries | none; 429 not retried; 400 retried; Retry-After ignored | the cut and 429 tests |
@@ -5060,6 +5061,22 @@ that made the store hang now fail by a test timeout):
 
 `.env.example` names every variable `main.mjs` reads, found in the code: a test
 fails if one is not documented.
+
+**Audit of 28 Nov against `bzzz-vecinos` at Bzzz `origin/main` (`vistas.py`, `servidor.py`,
+`auditoria.py`).** The store matches the views (`eventos`, `marca_de_agua`, parameter and
+column names, cursor as `cursor`/`siguiente`, `limite` 500 and 100). Two readings worth
+keeping, neither a code change:
+
+- The 600 of `VECINOS_FILAS_MINUTO` counts **audit rows, one per request**, not rows read.
+  A page of 500 events is one. 600 requests a minute is far above what one feeder makes,
+  so a 429 means another reader or a loop, not a heavy rebuild.
+- The service sends **no `Retry-After`** on 429, and its minute is a fixed one (the
+  counter resets at the next minute of its own clock). The store's default backoff
+  (1, 2, 4 s) is 7 s in all, so a 429 mostly outlasts the retries and the call fails,
+  loudly. That is the wanted side of the choice (no sealing on partial data); a run
+  that hits it is re-run, and the step is idempotent.
+- The store's default per-request timeout is 30 s, above the service's own cut
+  (10 s per query, 20 s per request): the service's answer arrives first.
 
 
 ## P-H8 · The feeder's image (28 Nov)
