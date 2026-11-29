@@ -1386,6 +1386,19 @@ So 3.7 delivers things that do not merge:
      the rebuild stops being complete. With the view named here, that change is
      a visible break of this contract, not a gap found when a rebuild is
      needed.
+   - **Order is part of the contract** (BOB-6, 28 Nov, Federico).
+     `v1/bob/eventos` returns a total, stable order, within a page and across
+     pages, by `clave`: the event time in milliseconds padded to 13 digits,
+     then `|` and `event_id`.
+     - `event_time` alone is not unique, so the tie-break is part of the
+       order, not an implementation detail. It is the compound page key
+       accepted in BZZ-19.
+     - The feeder's durations depend on that order (§6.3).
+     - **Do not simplify the key to `event_time`.** Two events in the same
+       millisecond would then come in no defined order, and a page cut
+       between them would drop or repeat one.
+     - The feeder's store reads the key, reports where the view breaks it, and
+       sorts by `(event_time, clave)` itself (`feeder/vecinos-truth-store.mjs`).
    - **Known limits.** Measured with 3 million synthetic events, in one-day
      windows: about 20 minutes for 90 days, at the cap of 600 requests per
      minute. Source: the bench of BossTechnology/bzzz#485 (Bzzz's
