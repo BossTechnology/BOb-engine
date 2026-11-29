@@ -1,20 +1,24 @@
 # BOb v1 · Projection read contract
 
-**Status: 0.5.3.** Henry signed 0.5.1 on Relevo task 6 (18 Nov). 0.5.2 and
-0.5.3 add corrections that building Slice 2 found and Henry accepted. BzzzBX
-route-plan task 3.7 implements against this version.
+**Status: 0.6, aceptado por Henry (29 nov).** Henry firmó 0.5.1 en la tarea 6
+de Relevo (18 nov); 0.5.2 y 0.5.3 son correcciones que halló la construcción
+del Slice 2 y que él aceptó. El 29 nov Henry aceptó la 0.6 él mismo, sin
+esperar a Federico: «contrato 0.6 «aceptado por Henry»» y «slice 3 «aceptado
+por Henry»». La tarea 3.7 de BzzzBX implementa contra esta versión.
 
-**Proposed 0.6 (Slice 3), not accepted yet.** The text below is what Slice 3
-was built against (BOb-engine#40, spec `docs/slice-3-absent-not-zero.md`,
-amendments F-28 to F-34, F-38, F-39). It goes into the sections it names when
-Federico accepts it on Relevo task 6. Until then the version stays 0.5.3.
-Marked **[PROPOSED 0.6]** where it lands. The three points that needed Henry
-were decided by him on 25 Nov; each is marked **[DECIDED · Henry, 25 Nov]**.
+**Qué entra en 0.6, todo marcado «0.6, aceptado por Henry (29 nov)»:**
+F-28 a F-34, F-38, F-39 y F-41 (Slice 3, BOb-engine#40, spec
+`docs/slice-3-absent-not-zero.md`); F-61 y lo que propuso el Slice 4 (F-60, el
+peso mecánico y el vocabulario del panel: `accounting_gap`,
+`blend_source_absent:orga` y `:meca`, `blend_partial`, `blended`), cuyo texto
+está en `Documentation/contract-amendments.md`, «Slice 4 · Sentiment, built»;
+y la aclaración del cero por actor del Slice 3 §10. El texto de abajo es contra
+lo que se construyó el Slice 3. Los tres puntos que necesitaron a
+Henry los decidió él el 25 nov; cada uno lleva **[DECIDED · Henry, 25 Nov]**.
 
-**How this version stands** (Henry, 25 Nov: «Sí, fusionar igual»). If
-Federico has not accepted by the Monday 30 Nov window, BOb-engine#40 merges with
-this block as **0.6 proposed, accepted by Henry**. The header stays at 0.5.3
-until Federico accepts. Anything he changes comes back later as a migration.
+**Lo que Federico cambie después llega como migración**, como se hizo con el
+Slice 3 (Henry, 25 nov: «Sí, fusionar igual»). F-62 (la regla MECA desde las señales de RUM) **no** está en
+0.6: sigue siendo de Federico.
 
 - **F-28 · §5, §8 · Liveness and the observed zero.** Liveness has two sources
   for one bucket of one channel: **traffic** (an interaction with activity in

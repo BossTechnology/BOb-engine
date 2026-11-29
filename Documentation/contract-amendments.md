@@ -2184,6 +2184,8 @@ covers it until F-27 closes by (b) or (c).
 
 ## Slice 3 · The absent-not-zero state, spec (proposed for 0.6)
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 Decided by Henry in the Slice 3 grill on 20 Nov (G1 to G15), from the thin
 Performance matrix (Bob-New PR #29) read over the reference feeder's output.
 The spec is `docs/slice-3-absent-not-zero.md`. **Nothing is built and the
@@ -2193,6 +2195,8 @@ is not posted. They are written into the contract when accepted, in the Slice 3
 implementation PR.
 
 ### F-28 · §5, §8 · Liveness has two sources; the feeder writes the observed zero
+
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
 
 The matrix showed no zero at all. §5 ties liveness to `health_uptime`, and no
 channel declares it, so "not observed" and "observed, none" were both "no row".
@@ -2206,6 +2210,8 @@ channel declares it, so "not observed" and "observed, none" were both "no row".
 
 ### F-29 · §9.1 · Three capabilities
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 Disambiguation, escalations and abandoned in queue had no capability, so they
 could never render not configured. With F-28 they would have received zeros
 that nobody observed. New: `disambiguation`, `escalation`, `queue`. Presence
@@ -2215,12 +2221,16 @@ refused: two actors present does not prove a handoff path.
 
 ### F-30 · §9.1 · The union becomes union plus coverage
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 "The drill-down reads the union of capabilities" let Voice leave the
 label-failure total unannounced. The union now decides whether a row is shown.
 The total sums only the observed cells and carries coverage: "n of m channels",
 with each excluded channel and its state and reasons.
 
 ### F-31 · §5 · The cell vocabulary and where it lives
+
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
 
 Six states, evaluated in order: `not_applicable`, `not_configured`, `pending`,
 `not_observed`, `observed`, plus `off_shift` in the per-actor drill-down.
@@ -2237,6 +2247,8 @@ D-14 is applied, not amended.
 
 ### F-32 · §5 · A declared-absent actor is an observed zero
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 FR-11 asks for exactly 0 when an actor is absent from every selected channel,
 and UI-03 asks every zero to explain itself. A `present = false` row in
 `channel_actor_mix` gives `observed` 0 with `actor_not_present`. An undeclared
@@ -2245,11 +2257,15 @@ FR-23 already uses.
 
 ### F-33 · §6.1 · Three metrics never attribute to `user`
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 Resolved, disambiguation and escalations attribute to whoever did them, and
 §6.1 did not forbid the customer. The cells are `not_applicable` under `user`,
 and a guard fails if the feeder ever writes such a row.
 
 ### F-34 · §7.2 · AREP ref resolution is open
+
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
 
 "Inherits the ASA shape when it exists" leaves how an AREP ref resolves
 unwritten. Slice 3 needs nothing more: AREP cells follow the same rules, and
@@ -2376,6 +2392,8 @@ procedure marks each one.
 
 ## Slice 3 · The spec's review, corrections (proposed for 0.6)
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 PR #27 merged on 20 Nov before its review was addressed. The review
 (PR #27, comment of 20 Nov) found two blocking contract gaps, four design gaps
 and one wording point. The two blocking gaps are corrected in the spec and
@@ -2383,6 +2401,8 @@ here. The rest are questions R3 to R7 for Henry, in the spec's §11. Nothing is
 built, and the contract stays at 0.5.3.
 
 ### F-28, corrected · Metrics with a precondition get no zero
+
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
 
 As written, F-28 would have written `event_count = 0` in two cases where
 nothing could be measured:
@@ -2402,6 +2422,8 @@ The label failures stay under §4.1.
 
 ### F-38 · §7.4 · The feeder learns which actor types are present
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 A zero row carries an `actor_type`, and the feeder cannot see
 `channel_actor_mix`. `v_feeder_channel_map` (migration `20261119100000`)
 exposes the lag, the idle bound and the capabilities, and §7.4 limits the
@@ -2420,6 +2442,8 @@ per metric was refused, because it writes zeros for actors nobody declared.
 
 ### F-31, reworded · D-14 is extended
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 F-31 said "D-14 is applied, not amended". It is extended. D-14's three states
 become six (`not_applicable`, `pending` and `off_shift` are added), and F-31
 should be signed as a change to D-14.
@@ -2435,7 +2459,7 @@ All five were decided with the recommended option:
   `bob_cell_state(org, channels[], from, to)`. It is invoker, under RLS. It
   replaces the view `v_cell_state`, which would have enumerated thirteen
   months.
-- **R5 → F-39 · §9.1, §6.3:** `interaction_duration` requires `resolution`.
+- **R5 → F-39 · §9.1, §6.3** (0.6, aceptado por Henry, 29 nov)**:** `interaction_duration` requires `resolution`.
   It lands at the close, and `resolution` declares that a close exists.
 - **R6:** `v_ai_cell_state` is a definer view, owned by the migration owner
   and granted to `bob_ai_ro` alone. It reads the function for the current day,
@@ -2539,6 +2563,8 @@ What was built:
   the tenant is `{ orgId }`: the slug was only for the truth store's frame.
 
 ### F-41 · Contract §7.2 and §7.3a: the reconciliation's window comes from `bob.member_refs_seen` — proposed
+
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
 
 - **§7.2** said the reconciliation "runs as `bob_app` … it asks the truth
   store which member refs were seen in the window", with "no new table" and
@@ -4685,6 +4711,8 @@ D-33, which stays open on Relevo task 19.
 
 ### Slice 3 §10 closed · the per-actor zero is derived at read time
 
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
+
 `bob_actor_cell_state` derives `observed` 0 for a human with no row, skilled on
 the channel, on shift at `bucket_start` (`bob_shift_is_live()`), under a channel
 cell that is `observed` from a row. It carries `none_observed` and the new
@@ -4987,6 +5015,8 @@ before the migration (two tests: RUM alone, and the seal), green after, and red
 again with the old branch put back (sabotage 14 below).
 
 ### Proposed for 0.6 (propuesto) · not accepted by Federico
+
+**0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
 
 None of these is contract until Federico accepts it. They are written here so
 the build and the text move together.
@@ -5295,3 +5325,33 @@ next to the feeder's code.
   check, but pg-connection-string hands it to pg with its brackets; that it connects was not
   tried. `.env.example` still shows `BOB_FEEDER_CLAVE=` as if it were a variable (left to
   Henry; the `.env.example` guard now skips that key).
+
+---
+
+## Contrato 0.6 · aceptado por Henry (29 nov)
+
+Henry decidió el 29 nov aceptar la 0.6 y el Slice 3 él mismo, sin esperar a
+Federico: «contrato 0.6 «aceptado por Henry»» y «slice 3 «aceptado por
+Henry»». La cabecera de `docs/contracts/projection-contract.md` pasa de 0.5.3 a
+0.6. Antes decía «se queda en 0.5.3 hasta que Federico acepte»; esa condición
+la reemplaza esta decisión.
+
+Marcado «0.6, aceptado por Henry (29 nov)»:
+
+- F-28 (corregida), F-29, F-30, F-31 (reformulada), F-32, F-33, F-34, F-38, F-39
+  y F-41: el Slice 3 y su spec, `docs/slice-3-absent-not-zero.md`.
+- La aclaración del §10 del Slice 3: el cero por actor se deriva al leer.
+- Lo que propuso el Slice 4: F-61 (el peso mecánico), F-60 (la cifra de la celda
+  MECA) y el vocabulario del panel.
+
+**Lo que Federico cambie después llega como migración**, como se hizo con el
+Slice 3: el contrato no se reabre, y un cambio suyo es una migración nueva.
+
+Fuera de 0.6, sin cambio:
+
+- **F-62** (la regla de las señales de RUM a un estado MECA) sigue siendo de
+  Federico. Si no la entrega a tiempo, entraría con la misma marca.
+- «Proposed for 0.6 · retention moves to P5» (Slice 5): no estaba en la lista de
+  Henry y queda como estaba hasta que él diga otra cosa.
+- F-34 lleva la marca, pero su contenido es que cómo se resuelve una ref de AREP
+  sigue abierto, fuera del Slice 3: se acepta que esté abierto, no una solución.
