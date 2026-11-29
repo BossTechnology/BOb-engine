@@ -248,6 +248,20 @@ describe('§10 · bob_app grants, found rather than listed', () => {
       const keysAlert = new Set(keyed.map((k) => k.qualified))
       const staging = new Set((await feederStagingTables(db)).map((t) => t.qualified))
       assert.ok(staging.has('bob.member_refs_seen'), 'the staging discovery found nothing')
+      // Slice 4 (U1): a per-organization setting is a table whose primary key is
+      // org_id alone, found by its key. It is read, inserted and updated and
+      // never deleted: no DELETE, no TRUNCATE (F-50, F-58). Today it is
+      // bob.sentiment_config.
+      const { rows: settingRows } = await db.query(`
+        SELECT format('%I.%I', n.nspname, c.relname) AS qualified
+          FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE k.contype = 'p' AND n.nspname = 'bob' AND c.relkind = 'r'
+           AND array_length(k.conkey, 1) = 1
+           AND (SELECT a.attname FROM pg_attribute a
+                 WHERE a.attrelid = c.oid AND a.attnum = k.conkey[1]) = 'org_id'`)
+      const settings = new Set(settingRows.map((r) => r.qualified))
+      assert.ok(settings.has('bob.sentiment_config'), 'the setting discovery found nothing')
       const problems = []
       for (const t of await tenantTables(db)) {
         const { rows } = await db.query(`
@@ -267,7 +281,7 @@ describe('§10 · bob_app grants, found rather than listed', () => {
         const want = projections.has(t.qualified) || READ_ONLY.has(t.qualified) ? ['SELECT']
           : staging.has(t.qualified) ? ['SELECT', 'DELETE']
           : SIGN_IN.has(t.qualified) ? ['SELECT', 'UPDATE']
-          : keysAlert.has(t.qualified) ? ['SELECT', 'INSERT', 'UPDATE']
+          : keysAlert.has(t.qualified) || settings.has(t.qualified) ? ['SELECT', 'INSERT', 'UPDATE']
           : ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
         const got = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'].filter((p) => held.has(p))
         if (got.join() !== want.join()) problems.push(`${t.qualified}: ${got.join(',') || 'none'}`)
