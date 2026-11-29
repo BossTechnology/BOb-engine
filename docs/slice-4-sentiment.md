@@ -1,12 +1,17 @@
 # BOb v1 · Slice 4 · Sentiment — spec, the part that does not wait for D55
 
-**Status: SPEC, proposed. Nothing is built. D55 is not signed.** This spec
-draws Slice 4 up to the line D55 draws. Everything on the near side of the line
-(§2) can be built test first the day Henry approves this document. Everything on
-the far side is written in §9 as an **Open** section with a recommended option,
-isolated so that changing the ruling changes one migration and one block of
-tests (the shape Slice 7 used for D-33). Federico signs the product rulings;
-this spec proposes.
+**Status: BUILT, the part on the near side of the line (28 Nov). D55 is not
+signed and nothing on its side is built.** Henry decided on 28 Nov to build what
+does not depend on D55 («Lanza la parte del Slice 4 sin D55»); under D55-c,
+building without a named consumer is a priority call, and it is his. Built test
+first: three migrations, `20261128110000` to `20261128110200`, and
+`tests/slice4-sentiment.test.mjs` (§13). Federico has not accepted the 0.6
+proposals this slice carries (F-61, the MECA figure of F-60). Everything on the
+far side of the line (§2) is written in §9 as an **Open** section with a
+recommended option, isolated so that changing the ruling changes one migration
+and one block of tests (the shape Slice 7 used for D-33). Not for the Febor
+window of Monday 30 Nov: nothing here touches the install chain, `scripts/f58/`
+or `supabase/provision/`.
 
 Henry decided one thing in the grill that the contract left open (§1, U1: where
 the mechanical weight lives). Nothing else in this document has been through a
@@ -420,17 +425,29 @@ role and goes to P5, not to this slice.
 
 ## 10 · Findings
 
-- **F-60 · The MECA cell's figure is a placeholder.** `bob_cell_state`
-  (`20261121200100`, the MECA branch) emits `0::numeric` for a RUM row and says
-  «its figure is the MECA readings». The second `proj_sentiment` branch also
-  emits `meca` rows, with `reading_count`. Whether the two collide into one cell
-  with the right figure is **not verified in this spec**; the first build test
-  (§8, 1 and 9) decides it, and a bug found goes in a migration that replaces
-  the function, never in an edit of the applied one.
+- **F-60 · The MECA cell's figure is a placeholder. Verified, 28 Nov: the two
+  branches do not collide; the placeholder was a defect on its own.**
+  `bob_cell_state` (`20261121200100`, the MECA branch) emitted `0::numeric` for a
+  RUM row and said «its figure is the MECA readings». The first build test (§8,
+  1 and 9) measured the applied function:
+  - readings and a RUM row in the same bucket: **one** cell, its figure the
+    readings. The branches are summed per (channel, metric, bucket) and the RUM
+    branch adds 0. No collision.
+  - a RUM row and **no** reading: the cell was `observed`, value `0`: a MECA
+    zero nobody observed, from inputs that no rule turns into a state (F-62).
+    That is the defect. Closed in a new migration that replaces the function
+    (`20261128110100`, `CREATE OR REPLACE`, same signature and columns, so the
+    rollup, the per-actor cells, the markers and BObee's face keep their
+    dependency); the applied migration is not edited. RUM rows no longer make a
+    MECA cell and carry no figure. They still count as traffic, as before.
+    Such a bucket is now `pending` or `not_observed` by its seal, like any cell
+    with no row.
+  - a side effect worth naming: with the RUM branch out of `facts`, a RUM row's
+    own `sealed` flag no longer makes a sealed MECA cell provisional.
 - **F-61 · The mechanical weight has no home.** The contract says the blend is
   computed «from the configured mechanical weight», and nothing in the schema
-  configures one. Henry decided (U1) that it is `bob.sentiment_config`. Proposed
-  for 0.6, to Federico.
+  configures one. Henry decided (U1) that it is `bob.sentiment_config`. Built
+  (`20261128110000`). Proposed for 0.6, to Federico; not accepted.
 - **F-62 · No rule from RUM signals to a MECA state.** §6.5 says the signals
   are «verbatim from §3.3» and §6.2 stores a state, with no function between
   them. U2 leaves it to Federico; until it arrives, MECA is absent by
@@ -456,3 +473,68 @@ the highest in use is F-59, and Slice 7's are F-56 and F-57.)
 - Febor's written acceptance and who signs it (D55, q12).
 - The MECA rule (§7), and whether the weight should ever vary by channel.
 - Coherence, which needs the agent side and is deferred.
+
+---
+
+## 13 · Built (28 Nov)
+
+**Migrations** (after `20261128100200`, all in `bob`, nothing in `public`, F-51):
+
+| | Contents |
+|---|---|
+| `20261128110000_slice4_sentiment_config` | `bob.sentiment_config`, RLS on `org_id`, `bob_app` SELECT, INSERT, UPDATE; `authenticated` SELECT; no DELETE, no TRUNCATE; a trigger stamps `updated_at` (its function is executed by nobody) |
+| `20261128110100_slice4_cell_state_meca_figure` | F-60: `CREATE OR REPLACE` of `bob_cell_state`, §10 |
+| `20261128110200_slice4_sentiment_panel` | `bob_sentiment_panel` and `bob_sentiment_rollup`, invoker, `BEGIN ATOMIC`, executed by `bob_app` and `authenticated` only |
+
+**The panel's columns.** `org_id`, `channel_id`, `source` (`orga`, `meca`,
+`blended`), `bucket_start`, `state`, `reasons`, `provisional`, `s0_count` to
+`s4_count`, `labelled`, `s0_share` to `s4_share` (a `blended` row only),
+`closing_s0_count` to `closing_s4_count`, `abstained`, `classifier_down`,
+`label_missing`, `customer_turns`. `bob_sentiment_rollup` returns per source
+`state`, `reasons`, `provisional`, the summed counts, `labelled`, the shares of
+`blended`, and `blend_partial`.
+
+**Readings of the spec the build had to take** (Henry to confirm; none is
+contract):
+
+1. **A blended row exists whenever a weight is set, and carries no figure
+   unless both sources are observed with `labelled > 0`.** §3.3 says «no blended
+   row» and «the reasons say which one is missing» in the same breath; a reason
+   needs a row to sit on, and giving them to the ORGA row would break test 9
+   (the source rows equal `bob_cell_state`). So: weight NULL or no config row,
+   no `blended` row at all (test 16); weight set and a source missing, a
+   `blended` row whose shares are NULL, whose state is the first of
+   `not_configured`, `pending`, `not_observed` among the missing sources, and
+   whose reasons are `blend_source_absent:orga` and/or `:meca` (tests 15, 15b).
+2. **UI-03 on the cell's figure.** Test 5 asserts the rule on `labelled`: a NULL
+   or 0 figure carries a reason. A single state's count of 0 inside an observed
+   distribution (test 7) is a count, not a cell, and carries none.
+3. **`accounting_gap` is added to the cell's reasons, never replaces them.** The
+   spec writes `reasons = ['accounting_gap']`. The cell's own reasons stay, so
+   the rule «state and reasons equal `bob_cell_state`'s» (test 9) holds apart
+   from that one word.
+4. **The identity is checked on a sealed observed ORGA bucket** (not
+   `provisional`). A gap is: the denominator missing while there are readings,
+   a failure row missing, the denominator disagreeing between the three rows, or
+   the sum not equal. Nothing is renormalised and a missing piece is NULL, never
+   0. `label_missing` exists only at seal (§4.1), so a provisional bucket is not
+   checked.
+5. **Failure counts are shown whenever labels are expected and a row exists**,
+   even when no sentiment row does (the ORGA cell then reads `not_observed`).
+   An outage that labelled nothing is what they are for. *Known limit:* such a
+   bucket reads `not_observed` with reason `no_liveness` beside non-NULL failure
+   counts. Whether it should read `observed` with `labelled = 0` is a rule for
+   the feeder (does it write a zero sentiment row when every turn failed?), not
+   for the panel.
+6. **`blend_partial` in the rollup** names the channels that have a `blended`
+   row and no observed one anywhere in the frame. A channel blended in some
+   buckets and not others is not listed.
+7. **The rollup** sums counts over the observed cells only and returns no share
+   for `orga` or `meca` (PR-1); only `blended` has shares.
+
+**Not built, as the spec says:** nothing of D55 (no switch, no auto-off, no
+relay, no tests 22 and 23), no rule from RUM to a MECA state (F-62, U2), no
+screen. MECA is absent by construction: the feeder writes no `meca` rows.
+
+**Tests and sabotages** are in `Documentation/contract-amendments.md`, «Slice 4 ·
+Sentiment, built».

@@ -4953,6 +4953,134 @@ Findings proposed, none of them confirmed by a test yet:
 Read: the chain, the contract and the D55 thread through the Federico reply of
 23 Nov. The highest F-NN in `main` and in the open branches was F-59.
 
+## Slice 4 · Sentiment, built (28 Nov)
+
+Spec: `docs/slice-4-sentiment.md`, §13. Henry decided on 28 Nov to build the part
+that does not wait for D55 («Lanza la parte del Slice 4 sin D55»); D55-c says
+that is a priority call and it is his. Built test first, on `main` at `6fac70d`.
+Three migrations, `20261128110000` to `20261128110200`, and
+`tests/slice4-sentiment.test.mjs`. Not for the Febor window of 30 Nov: nothing
+here touches the install chain, `scripts/f58/` or `supabase/provision/`, and
+the three files are installed only after Henry signs the new fingerprint.
+
+**Nothing of D55 is built:** no switch, no auto-off, no relay, no tests 22 and
+23. The MECA rule from RUM signals (F-62, U2) is Federico's and is still
+missing, so MECA is absent by construction: the feeder writes no `meca` rows.
+
+### F-60 · verified · one defect, not the one the spec feared
+
+The first build test of §8 (1 and 9) measured `bob_cell_state` as
+`20261121200100` applied it:
+
+| Case | Applied function | Now |
+|---|---|---|
+| MECA readings and a RUM row in one bucket | one cell, figure = the readings (the RUM branch adds 0): **no collision** | same |
+| a RUM row and no MECA reading | `observed`, value `0` (a zero nobody observed) | `pending` or `not_observed` by the seal |
+| RUM row unsealed, readings sealed | the cell provisional (`bool_and` of both) | not provisional |
+
+The second row is the defect. The fix is `20261128110100`, `CREATE OR REPLACE
+FUNCTION bob.bob_cell_state` with the same signature and columns, so the rollup,
+the per-actor cells, the markers, `v_ai_cell_state` and the panel keep their
+`pg_depend` edge. The applied migration is not edited. RUM rows leave `facts`
+(they make no MECA cell and carry no figure) and stay in `traffic`. Seen red
+before the migration (two tests: RUM alone, and the seal), green after, and red
+again with the old branch put back (sabotage 14 below).
+
+### Proposed for 0.6 (propuesto) · not accepted by Federico
+
+None of these is contract until Federico accepts it. They are written here so
+the build and the text move together.
+
+1. **F-61 · the mechanical weight.** §6.2 says the blend is computed «from the
+   configured mechanical weight» and nothing configured one. Proposed: one
+   number per organization, `bob.sentiment_config.mechanical_weight`, 0 to 1,
+   NULL meaning no blend, read when the panel runs and never stored on a
+   reading. Decided by Henry (U1, 27 Nov).
+2. **F-60 · the MECA cell's figure.** Proposed wording for the §6.5 row of the
+   Slice 3 matrix: the figure of a MECA cell is its `proj_sentiment` readings
+   (`source = 'meca'`); `proj_rum_signals` rows are inputs that show traffic and
+   make no cell, until a rule from signals to a state exists (F-62).
+3. **The panel's vocabulary.** Three reason names the contract does not have:
+   `accounting_gap` (the identity of §4.1 failed on a sealed bucket),
+   `blend_source_absent:orga` and `:meca` (a blended figure with a source
+   missing), and the rollup's `blend_partial` (the channels the blend left out).
+   `blended` is a third value of the panel's `source`, never of
+   `proj_sentiment.source`.
+
+### Choices the build made, for Henry
+
+The seven readings are in the spec, §13. The ones with a consequence:
+
+- A blended row exists whenever a weight is set, with no figure unless both
+  sources are observed with `labelled > 0`. The spec says «no blended row» and
+  «the reasons say which one is missing» together; a reason needs a row.
+- `accounting_gap` is appended to the cell's reasons, not substituted for them.
+- Failure counts show even when no sentiment row exists, and then the ORGA cell
+  reads `not_observed` beside non-NULL counts (a bucket where every turn
+  failed). Whether the feeder should write a zero sentiment row there is open.
+- `.github/workflows/ci.yml` needs the step for the new test file, and
+  `ci-coverage` fails the PR until it is staged. The edit is in the working
+  tree and was not staged here: `git add .github/workflows/ci.yml`.
+
+### Guards that moved with the table
+
+- `tests/slice2-schema.test.mjs`, «§10 · bob_app grants»: a per-organization
+  setting, found by its primary key being `org_id` alone, holds SELECT, INSERT
+  and UPDATE and no DELETE. Discovered, not listed; red until added.
+- The F-58 guard of the Slice 5 suite («no role … executes a trigger function in
+  bob») caught the first draft of the table's `updated_at` trigger, whose
+  function PUBLIC could execute. Now revoked in the migration.
+
+### Seen failing first
+
+30 tests in `tests/slice4-sentiment.test.mjs`. **29 were red against the chain
+without the Slice 4 migrations** (the table and the functions did not exist);
+**one was green from the start**, on purpose: «readings and a RUM row: one cell,
+its figure the readings», which describes what the applied function already did
+and is the half of F-60 that found no bug. Two F-60 tests were red until
+`20261128110100`. The two guards above were red before they were fixed.
+
+### Verified by sabotage
+
+Each applied to the live function or table, the named test seen red, then
+restored; the run after the last restore is green, 30 of 30.
+
+| | Sabotage | Red |
+|---|---|---|
+| 1 | blend on counts, not shares | 13 |
+| 2 | ORGA renormalised when MECA is absent | 15 |
+| 3 | a NULL weight read as 0.5 | 16 |
+| 4 | `labelled` leaves out `s4` | 6 |
+| 5 | a state with no row is NULL on an observed cell | 7 |
+| 6 | the accounting identity never checked | 10, 10b |
+| 7 | `not_configured` shown as `not_observed` | 1, 3, 9 |
+| 8 | a column named `s5_count` | 12 |
+| 9 | the panel as SECURITY DEFINER | 18, 19 |
+| 10 | MECA closing counts returned | 8 |
+| 11 | the rollup does not sum counts first | 17 |
+| 12 | the rollup names no channel left out | 17 |
+| 13 | failure counts leak onto MECA | 11 |
+| 14 | F-60: the RUM branch put back in the cell | F-60 (two) |
+| 15 | the policy lets every organization read every weight | 19, 20 |
+| 16 | `bob_app` may DELETE | 20 (and the grants guard) |
+| 17 | `bob_app` may TRUNCATE | 20 |
+| 18 | `bob_feeder` reads the weight | 20 |
+| 19 | the weight CHECK dropped | 21 |
+| 20 | `bob_ai_ro` executes the panel | 18c |
+| 21 | the weight defaults to 0.5 | 21b |
+| 22 | a weight change rewrites `proj_sentiment` | 14 |
+| 23 | a plpgsql `bob_sentiment_` function appears | 18 |
+| 24 | a definer `bob_sentiment_` function appears in `public` | 18 |
+
+### What is left
+
+- **D55:** the switch (D55-a), the auto-off counted as `classifier_down`
+  (D55-b), the consumer (D55-c), what the provider returns (D55-d), the
+  reference feeder's writer (D55-e), tests 22 and 23. Spec §9.
+- **Federico:** the rule from RUM signals to a MECA state (F-62); acceptance of
+  the three 0.6 proposals above.
+- **bob-web:** the panel, the weight's screen, the reading of `blended`.
+
 ## Task 3.7 · The vecinos adapter (28 Nov)
 
 `feeder/vecinos-truth-store.mjs`, `feeder/main.mjs`, `feeder/README.md`,
