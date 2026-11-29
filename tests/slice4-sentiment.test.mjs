@@ -787,7 +787,9 @@ describe('D55 · the sentimiento switch', () => {
         VALUES ($1, $2, true, 'x')`, [TENANT_A, B_CHAT])
       await sent(B_CHAT, 'orga', 0, { s4: 3 }, { org: TENANT_B })
       const b = pick(await panel([B_CHAT], { org: TENANT_B }), B_CHAT, 'orga', 0)
-      assert.deepEqual([b.state, b.reasons, b.labelled], ['not_configured', ['sentiment_switch_off'], null])
+      // tenant B has not started telemetry (slice3_world), so that reason comes first
+      assert.deepEqual([b.state, b.reasons, b.labelled],
+        ['not_configured', ['telemetry_not_started', 'sentiment_switch_off'], null])
       assert.deepEqual((await read('SELECT org_id FROM bob.sentiment_switch', [], TENANT_B)).map((r) => r.org_id)
         .filter((o) => o !== TENANT_B), [], 'B reads A\'s switch')
       for (const [role, want] of [['bob_app', 'SELECT,INSERT,UPDATE,DELETE'], ['authenticated', 'SELECT'],
