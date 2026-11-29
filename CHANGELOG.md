@@ -3,6 +3,7 @@
 Una línea por cambio entregado, en lenguaje de usuario.
 
 ## Sin publicar
+- El alimentador lee la contraseña de la base de un fichero `KEY=VALUE` (`BOB_FEEDER_ENV_FILE`, clave `BOB_FEEDER_CLAVE`) y arma la conexión con `BOB_FEEDER_DB_HOST`, `_PORT` (5432), `_NAME` (postgres) y `_USER` (bob_feeder), con usuario y contraseña escapados (#76). Un fichero ilegible o sin la clave sale con código 2 sin imprimir la contraseña. `BOB_FEEDER_DB_URL(_FILE)` sigue valiendo para laboratorio. Probado con stubs, no contra una caja.
 - Prueba del adaptador 3.7: páginas que se cortan a mitad de un mismo instante no pierden ni repiten filas (once eventos a la misma hora, página de 4). Se vio fallar al deduplicar por hora en vez de por clave. Auditoría del almacén contra `bzzz-vecinos` en `Documentation/contract-amendments.md`.
 - El contrato dice que el orden de `v1/bob/eventos` es parte de él (Federico, 28 nov): la hora en milisegundos y el `event_id` como desempate, dentro de cada página y entre páginas, para que nadie simplifique la clave a la hora sola. Solo documentación.
 - Imagen del alimentador (`Dockerfile`, P-H8): la que construye `construir-imagen-bob.sh` de Bzzz con `SERVICIO=bob-feeder`. Corre como 65534, con el código de root (no lo puede cambiar ni con la raíz escribible), solo con `pg` y sin nada de `tests/`, `supabase/` ni `scripts/`. Un test la construye y comprueba usuario, raíz de solo lectura sin red, que `main.mjs` responde y que no trae ningún `.env`, llave ni secreto. No está firmada ni corrida contra un `bzzz-vecinos` real.

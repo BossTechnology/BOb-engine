@@ -38,6 +38,53 @@ const int = (env, name, def, { min = 0, max = Infinity, multipleOf = 1 } = {}) =
   return n
 }
 
+// The login of bob_feeder, in the order of least surprise for whoever used it before:
+// a full URL file, a full URL variable (laboratory), and then the box's way: host, port,
+// name and user as variables and the password from a KEY=VALUE file (BOB_FEEDER_CLAVE),
+// because the box refuses any mounted file that holds a URL with a password in it.
+// No message here carries the password, nor the contents of a file.
+export const PASSWORD_KEY = 'BOB_FEEDER_CLAVE'
+
+function readKeyValue(text, key) {
+  let found = null
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const eq = line.indexOf('=')
+    if (eq < 1 || line.slice(0, eq).trim() !== key) continue
+    let v = line.slice(eq + 1).trim()
+    if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v.at(-1) === v[0]) v = v.slice(1, -1)
+    found = v
+  }
+  return found
+}
+
+function readDbUrl(env, readText) {
+  if (env.BOB_FEEDER_DB_URL_FILE) {
+    try { return readText(env.BOB_FEEDER_DB_URL_FILE).trim() } catch (e) {
+      throw new ConfigError(`BOB_FEEDER_DB_URL_FILE: cannot read ${env.BOB_FEEDER_DB_URL_FILE}: ${e.code ?? e.message}`)
+    }
+  }
+  if (env.BOB_FEEDER_DB_URL) return env.BOB_FEEDER_DB_URL
+  if (!env.BOB_FEEDER_ENV_FILE) {
+    throw new ConfigError('no database login: set BOB_FEEDER_ENV_FILE (a KEY=VALUE file with ' +
+      `${PASSWORD_KEY}) and BOB_FEEDER_DB_HOST, or BOB_FEEDER_DB_URL_FILE / BOB_FEEDER_DB_URL (see .env.example)`)
+  }
+  let text
+  try { text = readText(env.BOB_FEEDER_ENV_FILE) } catch (e) {
+    throw new ConfigError(`BOB_FEEDER_ENV_FILE: cannot read ${env.BOB_FEEDER_ENV_FILE}: ${e.code ?? e.message}`)
+  }
+  const password = readKeyValue(text, PASSWORD_KEY)
+  if (!password) throw new ConfigError(`BOB_FEEDER_ENV_FILE: ${env.BOB_FEEDER_ENV_FILE} has no ${PASSWORD_KEY}`)
+  if (!env.BOB_FEEDER_DB_HOST) throw new ConfigError('BOB_FEEDER_DB_HOST is not set (see .env.example)')
+  const port = int(env, 'BOB_FEEDER_DB_PORT', 5432, { min: 1, max: 65535 })
+  const name = env.BOB_FEEDER_DB_NAME || 'postgres'
+  const user = env.BOB_FEEDER_DB_USER || 'bob_feeder'
+  const host = env.BOB_FEEDER_DB_HOST.includes(':') && !env.BOB_FEEDER_DB_HOST.startsWith('[')
+    ? `[${env.BOB_FEEDER_DB_HOST}]` : env.BOB_FEEDER_DB_HOST
+  return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(name)}`
+}
+
 // Everything the entry point needs, from the environment and the files it names.
 // `readText` is injected so a test does not need the files.
 export function readConfig(env, readText = (p) => readFileSync(p, 'utf8')) {
@@ -54,14 +101,7 @@ export function readConfig(env, readText = (p) => readFileSync(p, 'utf8')) {
   const url = need('BOB_VECINOS_URL')
   if (!/^https:\/\//.test(url)) throw new ConfigError('BOB_VECINOS_URL must be https:// : the service speaks mutual TLS')
 
-  // The credential of bob_feeder: a file (a 600 file, P5 §3.4) wins over the variable.
-  let dbUrl = env.BOB_FEEDER_DB_URL
-  if (env.BOB_FEEDER_DB_URL_FILE) {
-    try { dbUrl = readText(env.BOB_FEEDER_DB_URL_FILE).trim() } catch (e) {
-      throw new ConfigError(`BOB_FEEDER_DB_URL_FILE: cannot read ${env.BOB_FEEDER_DB_URL_FILE}: ${e.code ?? e.message}`)
-    }
-  }
-  if (!dbUrl) throw new ConfigError('BOB_FEEDER_DB_URL_FILE (or BOB_FEEDER_DB_URL) is not set (see .env.example)')
+  const dbUrl = readDbUrl(env, readText)
 
   return {
     // The box's own tenant. Required: it is what keeps another tenant's event out

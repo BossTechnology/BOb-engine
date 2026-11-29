@@ -5122,3 +5122,21 @@ next to the feeder's code.
   Henry's (`firmar-atestacion-bob.sh`); his public key is not yet in
   `firmantes_imagen`. The build needs network (npm, the registry); the digest is
   the one bzzz#504 measured, built here on linux/arm64, not on the box's platform.
+
+## Feeder: the database password from a `KEY=VALUE` file (BOb-engine#76)
+
+- **Why.** The box's isolation check (`comprobar-aislamiento.sh`, Bob-New) refuses any
+  mounted file that holds a URL with a password, so `BOB_FEEDER_DB_URL_FILE` cannot be
+  mounted there. It accepts a `KEY=VALUE` file with the container's own login.
+- **What `readConfig` does now.** Order: `BOB_FEEDER_DB_URL_FILE`, then `BOB_FEEDER_DB_URL`
+  (laboratory, unchanged), then `BOB_FEEDER_ENV_FILE` (key `BOB_FEEDER_CLAVE`) plus
+  `BOB_FEEDER_DB_HOST` (required), `BOB_FEEDER_DB_PORT` (5432), `BOB_FEEDER_DB_NAME`
+  (postgres), `BOB_FEEDER_DB_USER` (bob_feeder). User, password and name are
+  percent-escaped. An unreadable file, a missing or empty key, a missing host or a bad
+  port is a `ConfigError` (exit 2) that names variable and path, never the password.
+- **Seen failing.** The new tests failed against the old `readConfig` (6 of 7), and the
+  `.env.example` guard failed until the variables were documented. Sabotages, each turning its test
+  red: password not escaped, the empty-key check removed, the port not validated, the
+  `BOB_FEEDER_DB_URL` fallback removed. Not sabotaged: the rule that no message carries the
+  password (the messages only ever use `e.code`).
+- **Not proved.** Not run against a box or a real database.
