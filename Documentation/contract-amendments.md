@@ -4839,6 +4839,462 @@ REFERENCES, revokes SELECT, or grants anything at all after the step. Its own ch
 the test's comparison off. Run by hand on `supabase/postgres:17.6.1.136` as
 `bob_migrador`: `arwdDxtm` became `arwd`, and the column REFERENCES went.
 
+## Slice 7 · Drill-downs, built
+
+Spec: `docs/slice-7-drilldowns.md`, approved by Henry on 27 Nov (PR #65). Built
+test first on top of Slice 5 and its review fixes (`d235954`). Three migrations,
+`20261128100000` to `20261128100200`, and `tests/slice7-drilldowns.test.mjs`.
+Not for the Febor window: nothing here touches the install chain, `scripts/f58/`
+or `supabase/provision/`.
+
+- **F-63 · The detail and the alerts come after the markers (spec §12 had them
+  first).** A SQL-standard body is bound when the function is created, so
+  `bob_cell_detail` cannot be created before `bob_cell_markers`, which it calls.
+  The chain is: `100000` the actor level (`bob_actor_cell_state` recreated,
+  `bob_actor_unattributed`, and `bob_cell_provenance`, which the detail, the
+  alerts and the markers all read); `100100` `bob_cell_markers`, the one D-33
+  file; `100200` `bob_cell_detail` and `bob_cell_alerts`. Under (b) or (c) of
+  D-33 the markers file is rewritten whole (it has not shipped) and the D-33
+  columns leave `bob_cell_detail` (`rebuilt_at`, `unvouched`) and
+  `bob_cell_alerts` (`rebuilt_after_firing`, and `value_now` under (c)), as the
+  table in spec §8 says. `bob_cell_provenance` is one function more than the
+  spec names; it exists so provenance is read once and not three times.
+- **F-56 · built as specified.** `bob_actor_cell_state` is dropped and recreated
+  with `liveness_source` in the last position, with its grants, in one
+  transaction. The migration first checks `pg_depend` and refuses if anything
+  depends on it (nothing does). bob-web is outside this repository: the PR names
+  the check (a caller that selects `*` gets one more column) and does not make
+  it.
+- **F-57 · built as specified.** `rebuilt_at` reads today's lag; stated in the
+  migration, not fixed.
+- **The derived zero.** The order inside `bob_actor_cell_state` is the spec's:
+  channel's `not_applicable`/`not_configured`, a row, the declared-absent zero,
+  `off_shift`, `pending`, the derived zero, `not_observed`. The shift rule is
+  `public.bob_shift_is_live`, called; test 8 reads `pg_depend` and refuses an
+  inline copy. "Skilled on the channel" (§2 rule 2) holds by construction: the
+  function's `who` is the skilled actors plus whoever has a row, and an actor
+  with a row never reaches the derived step, so there is no separate check to
+  sabotage. A derived zero is `provisional` exactly when its channel row is.
+  Humans only; an ASA and a member with no row stay `not_observed`.
+- **The remainder** is computed for every channel cell that is `observed` from
+  a row and whose metric is a per-actor count, whatever the actor type. On the
+  fixture, after the reference feeder, it returns nothing for either tenant
+  (test 10), so the feeder's two counts agree there. A negative figure is
+  returned as it is.
+- **Tenancy.** All six new functions are invoker, `BEGIN ATOMIC`, STABLE,
+  `search_path = bob, public`, granted to `bob_app` and `authenticated` and to
+  no other role, discovered by prefix (`bob_cell_*`, `bob_actor_*`) and compared
+  with `bob_cell_state`'s holders. Test 22 calls each discovered function with
+  the arguments its own signature names, as tenant A asking for tenant B's
+  organization, and fails if no function returned a row for its own tenant
+  (so it cannot pass empty). BObee gets nothing.
+
+Sabotages, each seen turning the named test red and then restored (the run after
+the last restore is green, 40 of 40):
+
+| | Sabotage | Red |
+|---|---|---|
+| S1 | the shift window compared inline instead of `bob_shift_is_live` | 8 |
+| S2 | the derived zero for every actor type | 4 |
+| S3 | the derived zero never provisional | 7 |
+| S4 | the remainder clamped at 0 | 12 |
+| S5 | the derived zero labelled `traffic` | 1, 7 |
+| S6 | the derived zero taken before `pending` | 3, 6 |
+| S7 | the marker without the feeder-cycle grace | D2 |
+| S8 | `unvouched` true | D5 |
+| S9 | `rebuilt_after_firing` with `>=` | D4 |
+| S10 | a NULL lag shown as 0 | 15 |
+| S11 | an `event_name` in the affected frame | 16 |
+| S12 | `bob_cell_detail` as SECURITY DEFINER | 21, 22 |
+| S13 | `value_now` read from the alert's own figure | D3 |
+
+Before any migration existed, 29 of the 40 tests failed; the 11 that passed
+were the ones that describe what Slice 3 already does (a human off shift, an
+ASA with no row, the declared-absent zero, the permissions of the existing
+functions).
+
+**D-33 ruled by Federico on 28 Nov (Relevo task 19), built.** Q1 (a): the marker, the
+cell stays `observed`, the six states of F-31 unchanged; his added reason is
+that a channel with many rebuilt cells has its lag declared too low, and the
+marker is what shows it. Q2 (a) with no new switch: the fourteenth capability
+`coverage_records` in `channel_capabilities` (the check constraint is widened in
+the markers migration). Absent: no marker; present with a record: nothing;
+present with no record: `unvouched`, for cells with counts. The record is D63
+and does not exist, so until it does every such cell is unvouched; no channel
+declares the capability, so none is. Derived per-actor zeros approved on one
+condition, the shift judged at the bucket's instant: test 2e moves shifts around
+the bucket and a shift current at reading time but not at the bucket gives
+`off_shift`. Sabotages: S14 (the shift read at `now()`) red on 1, 2e, 3, 7; S15
+(the capability ignored) red on D6. The tests are now 42.
+
+## Slice 4 · Sentiment, the part that does not wait for D55 — spec (27 Nov)
+
+`docs/slice-4-sentiment.md`. Spec only, proposed, nothing built. D55 («The AI
+drone», Relevo task 14) is unsigned; the spec separates what the reading side
+needs (the five states, the blend, the label failures, FR-35) from what D55
+decides (who produces the label, the switch, the auto-off, the consumer) and
+writes the second as an **Open** section with a recommended option each.
+
+Decided by Henry on 27 Nov, with the recommended option:
+- **U1.** The mechanical weight is one number per organization in
+  `bob.sentiment_config`; NULL means no blend.
+- **U2.** Deriving a MECA state from RUM signals is outside the slice. Until
+  Federico gives the rule, nothing writes `meca` rows.
+
+Findings proposed, none of them confirmed by a test yet:
+- **F-60.** The MECA branch of `bob_cell_state` emits a placeholder figure (`0`);
+  whether it collides with the `proj_sentiment` `meca` branch is for the first
+  build test to settle. A bug goes in a replacing migration.
+- **F-61.** The «configured mechanical weight» of §6.2 has no home in the
+  schema. Proposed for 0.6.
+- **F-62.** The contract gives no function from `proj_rum_signals` to a MECA
+  state.
+
+Read: the chain, the contract and the D55 thread through the Federico reply of
+23 Nov. The highest F-NN in `main` and in the open branches was F-59.
+
+## Slice 4 · Sentiment, built (28 Nov)
+
+Spec: `docs/slice-4-sentiment.md`, §13. Henry decided on 28 Nov to build the part
+that does not wait for D55 («Lanza la parte del Slice 4 sin D55»); D55-c says
+that is a priority call and it is his. Built test first, on `main` at `6fac70d`.
+Three migrations, `20261128110000` to `20261128110200`, and
+`tests/slice4-sentiment.test.mjs`. Not for the Febor window of 30 Nov: nothing
+here touches the install chain, `scripts/f58/` or `supabase/provision/`, and
+the three files are installed only after Henry signs the new fingerprint.
+
+**Nothing of D55 is built:** no switch, no auto-off, no relay, no tests 22 and
+23. The MECA rule from RUM signals (F-62, U2) is Federico's and is still
+missing, so MECA is absent by construction: the feeder writes no `meca` rows.
+
+### F-60 · verified · one defect, not the one the spec feared
+
+The first build test of §8 (1 and 9) measured `bob_cell_state` as
+`20261121200100` applied it:
+
+| Case | Applied function | Now |
+|---|---|---|
+| MECA readings and a RUM row in one bucket | one cell, figure = the readings (the RUM branch adds 0): **no collision** | same |
+| a RUM row and no MECA reading | `observed`, value `0` (a zero nobody observed) | `pending` or `not_observed` by the seal |
+| RUM row unsealed, readings sealed | the cell provisional (`bool_and` of both) | not provisional |
+
+The second row is the defect. The fix is `20261128110100`, `CREATE OR REPLACE
+FUNCTION bob.bob_cell_state` with the same signature and columns, so the rollup,
+the per-actor cells, the markers, `v_ai_cell_state` and the panel keep their
+`pg_depend` edge. The applied migration is not edited. RUM rows leave `facts`
+(they make no MECA cell and carry no figure) and stay in `traffic`. Seen red
+before the migration (two tests: RUM alone, and the seal), green after, and red
+again with the old branch put back (sabotage 14 below).
+
+### Proposed for 0.6 (propuesto) · not accepted by Federico
+
+None of these is contract until Federico accepts it. They are written here so
+the build and the text move together.
+
+1. **F-61 · the mechanical weight.** §6.2 says the blend is computed «from the
+   configured mechanical weight» and nothing configured one. Proposed: one
+   number per organization, `bob.sentiment_config.mechanical_weight`, 0 to 1,
+   NULL meaning no blend, read when the panel runs and never stored on a
+   reading. Decided by Henry (U1, 27 Nov).
+2. **F-60 · the MECA cell's figure.** Proposed wording for the §6.5 row of the
+   Slice 3 matrix: the figure of a MECA cell is its `proj_sentiment` readings
+   (`source = 'meca'`); `proj_rum_signals` rows are inputs that show traffic and
+   make no cell, until a rule from signals to a state exists (F-62).
+3. **The panel's vocabulary.** Three reason names the contract does not have:
+   `accounting_gap` (the identity of §4.1 failed on a sealed bucket),
+   `blend_source_absent:orga` and `:meca` (a blended figure with a source
+   missing), and the rollup's `blend_partial` (the channels the blend left out).
+   `blended` is a third value of the panel's `source`, never of
+   `proj_sentiment.source`.
+
+### Choices the build made, for Henry
+
+The seven readings are in the spec, §13. The ones with a consequence:
+
+- A blended row exists whenever a weight is set, with no figure unless both
+  sources are observed with `labelled > 0`. The spec says «no blended row» and
+  «the reasons say which one is missing» together; a reason needs a row.
+- `accounting_gap` is appended to the cell's reasons, not substituted for them.
+- Failure counts show even when no sentiment row exists, and then the ORGA cell
+  reads `not_observed` beside non-NULL counts (a bucket where every turn
+  failed). Whether the feeder should write a zero sentiment row there is open.
+- `.github/workflows/ci.yml` needs the step for the new test file, and
+  `ci-coverage` fails the PR until it is staged. The edit is in the working
+  tree and was not staged here: `git add .github/workflows/ci.yml`.
+
+### Guards that moved with the table
+
+- `tests/slice2-schema.test.mjs`, «§10 · bob_app grants»: a per-organization
+  setting, found by its primary key being `org_id` alone, holds SELECT, INSERT
+  and UPDATE and no DELETE. Discovered, not listed; red until added.
+- The F-58 guard of the Slice 5 suite («no role … executes a trigger function in
+  bob») caught the first draft of the table's `updated_at` trigger, whose
+  function PUBLIC could execute. Now revoked in the migration.
+
+### Seen failing first
+
+30 tests in `tests/slice4-sentiment.test.mjs`. **29 were red against the chain
+without the Slice 4 migrations** (the table and the functions did not exist);
+**one was green from the start**, on purpose: «readings and a RUM row: one cell,
+its figure the readings», which describes what the applied function already did
+and is the half of F-60 that found no bug. Two F-60 tests were red until
+`20261128110100`. The two guards above were red before they were fixed.
+
+### Verified by sabotage
+
+Each applied to the live function or table, the named test seen red, then
+restored; the run after the last restore is green, 30 of 30.
+
+| | Sabotage | Red |
+|---|---|---|
+| 1 | blend on counts, not shares | 13 |
+| 2 | ORGA renormalised when MECA is absent | 15 |
+| 3 | a NULL weight read as 0.5 | 16 |
+| 4 | `labelled` leaves out `s4` | 6 |
+| 5 | a state with no row is NULL on an observed cell | 7 |
+| 6 | the accounting identity never checked | 10, 10b |
+| 7 | `not_configured` shown as `not_observed` | 1, 3, 9 |
+| 8 | a column named `s5_count` | 12 |
+| 9 | the panel as SECURITY DEFINER | 18, 19 |
+| 10 | MECA closing counts returned | 8 |
+| 11 | the rollup does not sum counts first | 17 |
+| 12 | the rollup names no channel left out | 17 |
+| 13 | failure counts leak onto MECA | 11 |
+| 14 | F-60: the RUM branch put back in the cell | F-60 (two) |
+| 15 | the policy lets every organization read every weight | 19, 20 |
+| 16 | `bob_app` may DELETE | 20 (and the grants guard) |
+| 17 | `bob_app` may TRUNCATE | 20 |
+| 18 | `bob_feeder` reads the weight | 20 |
+| 19 | the weight CHECK dropped | 21 |
+| 20 | `bob_ai_ro` executes the panel | 18c |
+| 21 | the weight defaults to 0.5 | 21b |
+| 22 | a weight change rewrites `proj_sentiment` | 14 |
+| 23 | a plpgsql `bob_sentiment_` function appears | 18 |
+| 24 | a definer `bob_sentiment_` function appears in `public` | 18 |
+
+### What is left
+
+- **D55:** the switch (D55-a), the auto-off counted as `classifier_down`
+  (D55-b), the consumer (D55-c), what the provider returns (D55-d), the
+  reference feeder's writer (D55-e), tests 22 and 23. Spec §9.
+- **Federico:** the rule from RUM signals to a MECA state (F-62); acceptance of
+  the three 0.6 proposals above.
+- **bob-web:** the panel, the weight's screen, the reading of `blended`.
+
+## Task 3.7 · The vecinos adapter (28 Nov)
+
+`feeder/vecinos-truth-store.mjs`, `feeder/main.mjs`, `feeder/README.md`,
+`.env.example`. Built test first. It changes no contract text and no migration:
+the interface was already implicit in `MemoryTruthStore`, and this is its second
+implementation, reading through `bzzz-vecinos` (Bzzz `vecinos/servicio/vistas.py`,
+`docs/OPERACION_vecinos.md` §5, read at `origin/main` on 28 Nov, #485).
+
+What it reads: `v1/bob/eventos` and `v1/bob/marca_de_agua`, the two views
+Wednesday needs (Federico, 28 Nov, 08:44; confirmed by Henry). Not
+`miembros_vistos`, `detecciones`, the evidence packages or `affected_members`.
+
+Decided, in the open:
+- **The watermark is the minimum of `ingerido_hasta` across the sources of the
+  box's channels** (Federico, 28 Nov, BZZ-19 point 2). The watermark does not
+  decide when to seal, the declared lag does; it checks that the declaration
+  holds. So `main.mjs` reports a channel whose `source_key` has no source, a
+  source in no channel, and a source whose newest arrival is older than its
+  channel's declared lag. SR-2 says `source_key` = `bzzz.source` and nothing
+  checked it. A missing expected source is reported and the minimum is taken over
+  the rest; with no expected source present the store throws instead of guessing.
+- **The window is configuration** (`BOB_VECINOS_WINDOW_SECONDS`, one day by
+  default, a multiple of 300). The service wants the five-minute grain and the
+  feeder's `to` is a watermark, so the store rounds out to the grain and drops
+  what falls outside `[from, to)`.
+- **Order is not trusted.** The response-time rule depends on event order, so the
+  store sorts by `(event_time, clave)`, counts a row the view repeated once, and
+  reports where the view broke its order. That is the empirical half of the open
+  question below.
+- **`memberRefsSeen` fails by name** (`MemberRefsNotAvailable`), and
+  `stageMemberRefs` reports it per tenant without stopping the run. An empty
+  answer would have read as "no member was seen".
+- **`runFeeder` awaits the store** (the two `await` that were missing) and takes
+  `readAheadSeconds`. Without it every run reads up to the watermark, so a rebuild
+  of a year by day reads every day since, for each day. Unset it is the old
+  behaviour; the entry point exposes it as `BOB_FEEDER_READ_AHEAD_SECONDS`, unset
+  by default. A label later than it reads as missing at seal. **Proposed, not
+  decided: the value for Febor's first rebuild is Henry's.**
+- **`main.mjs` always passes `boxTenant`** (the tenant is required configuration),
+  so an event of another tenant is counted as unmapped and never written.
+- **No new dependency**: `pg` moves from `devDependencies` to `dependencies`, since
+  the entry point connects as `bob_feeder` at runtime. The lockfile changes by that
+  one key.
+- `.env.example` is now tracked (`.gitignore` ignored every `.env*`).
+
+Federico's question, answered: **does an interrupted rebuild resume or start
+over?** Both. A cut inside a call that the retries cover resumes at the page (the
+retry carries the same cursor). Between calls the cursor is saved nowhere, and
+nothing persisted could be used: the service's cursor is signed for one window's
+parameters. A rebuild runs in steps, each one transaction per tenant; the steps
+before a failure are committed, the failed one starts over from its first page,
+and `step_failed` prints the `--from` to resume with. The replay is safe because
+the feeder deletes the window and refills it (§8.5). Tested with the real feeder
+on a database: a rebuild in two steps writes the rows of one run.
+
+Known limits, documented in `feeder/README.md` and tested where they can be:
+- **`value` arrives as 0 when it was missing**, and the view cannot tell the two
+  apart (Henry, 27 Nov; accepted as a known limit by Federico, 28 Nov). The store
+  passes it through and never reads it; the feeder does not read it; a test sees
+  the projection identical with `value` 0, 12345 or 999. First reader of a zero
+  there is looking at "0 or absent".
+- **Not measured:** the service as a whole through this path (mTLS, the audit
+  write, the 20 s per request), Febor's volume and attributes. The rebuild
+  guarantee "from what `bzzz-vecinos` exposes" (Federico, 28 Nov, 09:01) is
+  stated and **not verified through this path**: the test of record is owed, and
+  this store is what makes it possible. With the default context a day-step reads
+  about two days, so a thirteen-month rebuild should be expected to take about
+  twice the bench's ninety minutes. Not measured.
+- **Tested against a fake**, written from the service's source, not against a
+  running `bzzz-vecinos`. Two behaviours are assumed and not seen: `Retry-After`
+  on a 429 (the service may not send it; the store then backs off), and
+  ClickHouse's `DateTime64` as `YYYY-MM-DD hh:mm:ss.mmm` in `eventos`.
+- **No test marker.** Nothing says where a test event is marked or by whom
+  (Federico, 28 Nov: no test events in Febor's stream).
+
+Open for Federico, as asked:
+1. **Does `eventos` order by `event_time` across pages?** Its `clave` is the time
+   in milliseconds plus `event_id`, so within the key it should; the store does not
+   depend on it and `report.anomalies` counts the breaks on the first real run.
+2. **Does `miembro.id` travel in `attributes`?** `miembros_vistos` reads
+   `attributes['miembro.id']`, so the view says so; the store hands `attributes`
+   over whole and the feeder reads D47's key from there. Seen on no real row.
+
+Seen failing, each on purpose, before it was trusted (38 sabotages; the two
+that made the store hang now fail by a test timeout):
+
+| Guard | Sabotage | Caught by |
+|---|---|---|
+| runFeeder awaits the watermark and the events | each `await` removed | `feeder-awaits` (the first red, before the fix, was a `TypeError` reading a Promise as a Date) |
+| `readAheadSeconds` | ignored; allowed to read less than the window | `feeder-awaits` |
+| mutual TLS | the agent sends no client certificate | the store suite (31 tests) |
+| a tenant is never asked for | the store adds `tenant` | the fake answers 400, as the service does |
+| paging | cursor not sent; same cursor accepted twice; page limit fixed at 100 | the 1 200-event paging test; the loop guard; the 250-source watermark |
+| paging, one instant split across pages | dedupe by event time instead of `clave` | the 26-event test with eleven events at one instant and a page of 4 (seen failing, 28 Nov) |
+| windows | window fixed at one day; no rounding out to the grain | the six-hour and the off-grain tests |
+| watermark | maximum instead of minimum; unexpected source counted; no row guessed | the watermark tests |
+| retries | none; 429 not retried; 400 retried; Retry-After ignored | the cut and 429 tests |
+| timeout | the timer removed | the timeout tests |
+| `value` | turned into null when 0 | the known-limit test |
+| order and repeats | no sort; no dedupe | the order tests |
+| shape | a missing column unchecked | the shape test |
+| member refs | answers empty instead of failing | `feeder-awaits` |
+| entry point | no `boxTenant`; keeps going after a failed step; wrong resume line; `readAhead` dropped; stages without the flag; logs the database URL; tenant optional; window unchecked; plain http accepted; store not given the channels' sources | `feeder-main` |
+| source checks | stale check off; source-in-no-channel off; NULL lag judged | `feeder-main` |
+| box tenant in the feeder | the `boxTenant` test in `project` off | `vecinos-feeder` (the other tenant's rows reach the tables) |
+
+`.env.example` names every variable `main.mjs` reads, found in the code: a test
+fails if one is not documented.
+
+**Audit of 28 Nov against `bzzz-vecinos` at Bzzz `origin/main` (`vistas.py`, `servidor.py`,
+`auditoria.py`).** The store matches the views (`eventos`, `marca_de_agua`, parameter and
+column names, cursor as `cursor`/`siguiente`, `limite` 500 and 100). Two readings worth
+keeping, neither a code change:
+
+- The 600 of `VECINOS_FILAS_MINUTO` counts **audit rows, one per request**, not rows read.
+  A page of 500 events is one. 600 requests a minute is far above what one feeder makes,
+  so a 429 means another reader or a loop, not a heavy rebuild.
+- The service sends **no `Retry-After`** on 429, and its minute is a fixed one (the
+  counter resets at the next minute of its own clock). The store's default backoff
+  (1, 2, 4 s) is 7 s in all, so a 429 mostly outlasts the retries and the call fails,
+  loudly. That is the wanted side of the choice (no sealing on partial data); a run
+  that hits it is re-run, and the step is idempotent.
+- The store's default per-request timeout is 30 s, above the service's own cut
+  (10 s per query, 20 s per request): the service's answer arrives first.
+
+
+## P-H8 · The feeder's image (28 Nov)
+
+`Dockerfile`, `.dockerignore`, `tests/feeder-image.test.mjs`. No contract text,
+no migration. It is what Bzzz's `scripts/construir-imagen-bob.sh` builds with
+`SERVICIO=bob-feeder` (bzzz#504); Henry decided on 28 Nov that it lives here,
+next to the feeder's code.
+
+- **Path: `Dockerfile` at the root.** The script's default is `DOCKERFILE=Dockerfile`,
+  relative to the root of the commit, and the context is the root. No variable
+  needed. (bzzz#504 proposed `feeder/Dockerfile` with `DOCKERFILE=feeder/Dockerfile`;
+  the script takes both, the root one needs nothing from whoever builds.)
+- **Base** `node:22.21.1-alpine` by digest, the same as `bob-web`. pnpm goes in
+  with `npm install -g pnpm@12.3.4`: `corepack enable` does not find the binary of
+  that version. Two stages: dependencies (`pnpm install --prod --frozen-lockfile`,
+  so `pg` and nothing else) and the run image with `feeder/`, `package.json` and
+  `node_modules`. Nothing from `tests/`, `supabase/`, `scripts/`, `docs/`.
+- **User 65534, code owned by root.** The first draft (bzzz#504) copied with
+  `--chown=65534`; measured, `/app/feeder` was then writable by the user that runs
+  it on a box that mounts the root read-write. Without `--chown` it is not.
+- **`--help` does not exist.** `main.mjs` reads `--from`, `--to` and `--member-refs`
+  and refuses anything else by name: `--help` exits 2 with
+  `{"event":"config_error","message":"unknown argument --help"}`. The test takes
+  that as the answer (it proves the entry point loads, `pg` resolves and the
+  configuration is read before any connection); it does not add a `--help` to the
+  feeder.
+- **Secrets stay out by construction and by guard.** The Dockerfile copies three
+  paths by name; `.dockerignore` keeps `.env*`, keys, certificates, `.npmrc` and
+  the rest of the repository out of the context. `.env.example` is tracked and is
+  not in the image either. The guard (`findLeaks`, run on the real image) fails on
+  any `.env*`, `.npmrc`, `.netrc`, `id_*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
+  `*.crt`, `*.jks` file in `/app`, `/root`, `/home`, or any `.env*`/`.npmrc` anywhere
+  in the image outside npm's own, and on text in `/app` that looks like a private key,
+  a service-role mention, a Postgres URL with a password or a JWT.
+- **Seen failing.** With the Dockerfile made to `COPY . ./all`, the `.dockerignore`
+  stripped and a planted `.env.sabotaje`, the guard failed naming
+  `/app/all/.env.example` and `/app/all/.env.sabotaje`, and the "only the feeder"
+  test failed with it; both restored. The guard itself is also tested against
+  planted names without docker.
+- **Not proved.** The image was not run against a real `bzzz-vecinos` or a real
+  database: the container reaches no network in the test. The signature is
+  Henry's (`firmar-atestacion-bob.sh`); his public key is not yet in
+  `firmantes_imagen`. The build needs network (npm, the registry); the digest is
+  the one bzzz#504 measured, built here on linux/arm64, not on the box's platform.
+
+## Feeder: the database password from a `KEY=VALUE` file (BOb-engine#76)
+
+- **Why.** The box's isolation check (`comprobar-aislamiento.sh`, Bob-New) refuses any
+  mounted file that holds a URL with a password, so `BOB_FEEDER_DB_URL_FILE` cannot be
+  mounted there. It accepts a `KEY=VALUE` file with the container's own login.
+- **What `readConfig` does now.** Order: `BOB_FEEDER_DB_URL_FILE`, then `BOB_FEEDER_DB_URL`
+  (laboratory, unchanged), then `BOB_FEEDER_ENV_FILE` (key `BOB_FEEDER_CLAVE`) plus
+  `BOB_FEEDER_DB_HOST` (required), `BOB_FEEDER_DB_PORT` (5432), `BOB_FEEDER_DB_NAME`
+  (postgres), `BOB_FEEDER_DB_USER` (bob_feeder). User, password and name are
+  percent-escaped. An unreadable file, a missing or empty key, a missing host or a bad
+  port is a `ConfigError` (exit 2) that names variable and path, never the password.
+- **Seen failing.** The new tests failed against the old `readConfig` (6 of 7), and the
+  `.env.example` guard failed until the variables were documented. Sabotages, each turning its test
+  red: password not escaped, the empty-key check removed, the port not validated, the
+  `BOB_FEEDER_DB_URL` fallback removed. Not sabotaged: the rule that no message carries the
+  password (the messages only ever use `e.code`).
+- **Not proved.** Not run against a box or a real database.
+
+## Feeder: the KEY=VALUE login, after the security review of #77
+
+- **Why.** The review of #77 (merged as 5b2e37c) found three medium issues in `readDbUrl`:
+  the host was neither validated nor escaped (`BOB_FEEDER_DB_HOST='x@evil.example'` makes
+  pg-connection-string connect to `evil.example` with the password; `/`, `?`, `#` change
+  host, `sslmode` and `options`), the three login modes combined silently (a URL won over
+  the file), and nothing stopped `BOB_FEEDER_CLAVE` from coming from the environment.
+- **What `readConfig` does now.** Exactly one of `BOB_FEEDER_DB_URL_FILE`, `BOB_FEEDER_DB_URL`,
+  `BOB_FEEDER_ENV_FILE`; two or more is a `ConfigError` naming them. This also changes the
+  old rule that the URL file won over the URL variable. `BOB_FEEDER_CLAVE` in the environment is a
+  `ConfigError` in every mode. The host must match `^[A-Za-z0-9.-]+$` or
+  `^\[[0-9a-fA-F:]+\]$`; the port must be digits, 1 to 65535. Name and user are escaped and
+  kept only if pg's own decoder gives them back (`decodeURI` for the name,
+  `decodeURIComponent` for the user). The password file (and the URL file) is read by
+  `readSecretFile`: a regular file checked on the open descriptor, at most 4096 bytes.
+  Error messages name variables and paths, never values.
+- **Seen failing.** The nine new or changed tests failed against 5b2e37c (with the new
+  exports stubbed so the file loaded). Then each guard was removed on its own and its test
+  turned red: host, port, name/user round trip, the mode check, the environment check, the
+  size check, the regular-file check, and a message that echoed the host (caught by the test
+  that looks for a sentinel password in every error message). The tests parse the URL with
+  the pg-connection-string that pg uses, not with `new URL`.
+- **Not proved.** Not run against a box or a real database. A bracketed IPv6 host passes the
+  check, but pg-connection-string hands it to pg with its brackets; that it connects was not
+  tried. `.env.example` still shows `BOB_FEEDER_CLAVE=` as if it were a variable (left to
+  Henry; the `.env.example` guard now skips that key).
 ## Febor B6 · `bob_autobotz_record_verification` moves into bob, for Bzzz's V15
 
 Found in the rehearsal of Febor's first install on model-01, 29 Nov 2026:

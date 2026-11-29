@@ -39,8 +39,17 @@ Términos del proyecto y su significado exacto. Úsalos en código, commits, doc
 | Intención (*intention*) | Fila de `bob.outbound_queue`: lo que BOb pide que se haga. BOb la escribe y nunca la ejecuta ni guarda credenciales; la transmite otro. Lleva el alerta que la causó. | Slice 6, `20261121100200_outbound_queue.sql` |
 | Outbox | `bob.outbound_queue`. Estados: `queued` (se drena), `awaiting_approval` (nada lo drena) y `drained`. Los límites se aplican al escribir. | Slice 6 |
 | Vencida (*stale*) | Estado de verificación de un binding ok cuya verificación pasó de 30 días. Se calcula, no se guarda (RS-31). | `bob_autobotz_state()` |
+| Cero derivado (*derived zero*) | Cero por agente que el drill-down calcula al leer, nunca escrito: un humano en turno, sin fila, bajo un bucket de canal `observed` desde una fila. Sale como `observed`, `none_observed`, con `liveness_source = 'shift'`. | Spec Slice 7 §2 |
+| No atribuido (*unattributed*) | Lo que la celda del canal cuenta y ningún agente explica: una fila propia del drill-down, con su cifra. Si los agentes suman más que el canal, `actor_sum_exceeds_channel`, con cifra negativa, sin recortar. | Spec Slice 7 §4 |
 | Aprovisionamiento (*provisioning*) | Dar a una cuenta de GoTrue una fila en `bob.users`, con org y rol. La hace el operador con `scripts/provision-user.mjs` y la credencial de migración; registrarse no crea fila, y sin fila bob-web responde 403. | `20261121130000_users_bob_app_access.sql` |
+| `bzzz-vecinos` | El servicio de lectura de la caja para las aplicaciones vecinas: vistas con nombre y versión (`GET /v1/bob/eventos`) por HTTPS con mTLS, sin SQL, con cursor opaco. El alimentador de BOb lee por ahí, no de ClickHouse. | `feeder/README.md` |
+| Almacén de verdad (*truth store*) | Lo que el alimentador consulta: `watermark()` y `events({from, to})`. `MemoryTruthStore` en los tests; `VecinosTruthStore` en la caja. | `feeder/vecinos-truth-store.mjs` |
+| Marca de agua de un canal (adaptador 3.7) | El mínimo de `ingerido_hasta` entre las fuentes del canal, no el máximo: la fuente más lenta es la que completa un bucket. No decide cuándo sellar (lo decide el rezago declarado): sirve para ver que esa declaración sigue siendo cierta. | `feeder/README.md` |
 | A-11 / A-12 | Números del registro para lo que en Relevo se llamó A-07 (drill-through de miembros) y A-09 (conteo de abstenciones). | `contract-amendments.md` |
+| Peso mecánico (`mechanical_weight`) | Un número de 0 a 1 por organización en `bob.sentiment_config`: cuánto pesa MECA en la mezcla con ORGA. NULL = sin mezcla; 0 es un peso (todo ORGA). Se lee al consultar y no se guarda en ninguna lectura. | Spec Slice 4 §3.3, §6 (U1, F-61) |
+| Mezcla (`blended`) | Fila del panel de sentimiento con `(1 − w)·proporción ORGA + w·proporción MECA`, sobre proporciones y no conteos. Solo tiene cifra si las dos fuentes están observadas con `labelled > 0`; si no, trae `blend_source_absent:orga` o `:meca` y no renormaliza. | Spec Slice 4 §3.3, §13 |
+| `accounting_gap` | Motivo del panel: en un bucket sellado y observado de ORGA, `labelled + abstained + classifier_down + label_missing` no es `customer_turns`. Nada se renormaliza. | Spec Slice 4 §5 |
+| `blend_partial` | En el rollup de sentimiento, los canales que el peso no pudo mezclar en todo el marco (por ejemplo, sin `meca_rum`). | Spec Slice 4 §3.3 |
 
 ## Fuera de alcance
 Lo que este proyecto explícitamente NO hace.

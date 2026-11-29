@@ -124,6 +124,16 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice2-feeder.test.mjs
+      - name: Task 3.7 · the HTTPS truth store against a fake bzzz-vecinos (mTLS, paging, windows, 429, timeout, tenants), the entry point, the awaits
+        run: node --test --test-concurrency=1 tests/vecinos-truth-store.test.mjs tests/feeder-awaits.test.mjs tests/feeder-main.test.mjs
+      - name: P-H8 · the feeder's image runs as 65534, writes nowhere, answers, and carries no .env nor secret
+        env:
+          BOB_FEEDER_IMAGE_REQUIRED: '1'
+        run: node --test --test-concurrency=1 tests/feeder-image.test.mjs
+      - name: Task 3.7 · the feeder through bzzz-vecinos writes the same projections as through memory
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/vecinos-feeder.test.mjs
       - name: Slice 3 · the absent-not-zero cell, FR-32, UI-03, PR-10, SR-2, against one implementation; the feeder's zeros
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
@@ -148,6 +158,14 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice5-thresholds.test.mjs
+      - name: Slice 7 · the drill-downs, the derived per-actor zero, the unattributed remainder, the bucket and its alerts, D-33 at option (a)
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/slice7-drilldowns.test.mjs
+      - name: Slice 4 · sentiment, the five states, the blend on shares, label failures, FR-35, F-60 (the part that does not wait for D55)
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/slice4-sentiment.test.mjs
       - name: Who may sign in · bob_app reads its organization's users, signing up makes no row, provisioning, the box warning
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
