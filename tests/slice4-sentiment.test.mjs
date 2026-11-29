@@ -1,6 +1,6 @@
-// Slice 4 · sentiment, the part that does not wait for D55, against
-// docs/slice-4-sentiment.md §8 (tests 1 to 21). Tests 22 and 23 are D55's and
-// are not here. Each guard was seen failing before it was trusted: first against
+// Slice 4 · sentiment, against docs/slice-4-sentiment.md §8 (tests 1 to 21)
+// and §9 (D55, signed by Henry on BOB-14: tests 22 and 23, at the end of this
+// file). Each guard was seen failing before it was trusted: first against
 // the chain without the Slice 4 migrations, then by sabotage. The table is in
 // contract-amendments.md, "Slice 4 · built".
 //
@@ -668,6 +668,187 @@ describe('Security', () => {
       await db.query('INSERT INTO bob.sentiment_config (org_id) VALUES ($1)', [TENANT_A])
       const { rows: [r] } = await db.query('SELECT mechanical_weight FROM bob.sentiment_config WHERE org_id = $1', [TENANT_A])
       assert.equal(r.mechanical_weight, null)
+    })
+  })
+})
+
+// ── D55 · tests 22 and 23, and the switch's guards ────────────────────────
+// D55, signed by Henry on BOB-14: the `sentimiento` switch is turned on only
+// with the customer's written acceptance, and the signature turns nothing on.
+// So the switch is off unless a row of bob.sentiment_switch says on, with the
+// reference of that acceptance. Off, the channel's ORGA cell and its three
+// label failures are not_configured, reason sentiment_switch_off, and carry no
+// figure (test 22). The auto-off when the bench is stale is not the switch: it
+// is an operations failure, counted as classifier_down on a cell that stays
+// observed, which a Slice 5 threshold sees the same day (test 23, D55-b).
+// The fixtures turn the switch on for every channel that declares
+// orga_conversation, so tests 1 to 21 read what they read before.
+const LABEL_METRICS = ['abstained', 'classifier_down', 'label_missing']
+const ACCEPTANCE = 'aceptacion-demo-0001'
+
+const switchTo = (channel, on, { org = TENANT_A, ref = on ? ACCEPTANCE : null } = {}) => db.query(`
+  INSERT INTO bob.sentiment_switch (org_id, channel_id, switched_on, acceptance_ref)
+  VALUES ($1, $2, $3, $4)
+  ON CONFLICT (org_id, channel_id) DO UPDATE
+     SET switched_on = EXCLUDED.switched_on, acceptance_ref = EXCLUDED.acceptance_ref`,
+[org, channel, on, ref])
+
+const labelCells = async (channels, org = TENANT_A) => (await read(`
+  SELECT * FROM bob.bob_cell_state($1, $2::uuid[], $3, $4)
+   WHERE metric = ANY ($5) ORDER BY channel_id, metric, actor_type, bucket_start`,
+[org, channels, FROM, TO, LABEL_METRICS], org)).map((r) => ({
+  ...r, bucket_start: new Date(r.bucket_start).toISOString(), value: num(r.value),
+}))
+
+describe('D55 · the sentimiento switch', () => {
+  test('22 · switch off: ORGA and its label failures are not_configured, sentiment_switch_off, and a figure is never shown', async () => {
+    await inTx(async () => {
+      await orgaClean(CHAT, 0)
+      await orgaClean(WHATSAPP, 0)
+      await sent(CHAT, 'meca', 0, { s1: 2 })
+      await switchTo(CHAT, false)                       // a row that says off
+      await db.query('DELETE FROM bob.sentiment_switch WHERE channel_id = $1', [WHATSAPP])  // no row: off
+      const rows = await panel([CHAT, WHATSAPP])
+      for (const ch of [CHAT, WHATSAPP]) {
+        const orga = rows.filter((r) => r.channel_id === ch && r.source === 'orga')
+        assert.equal(orga.length, 12, ch)
+        for (const r of orga) {
+          assert.equal(r.state, 'not_configured', `${ch} ${r.bucket_start}`)
+          assert.deepEqual(r.reasons, ['sentiment_switch_off'], `${ch} ${r.bucket_start}`)
+          for (const c of COUNTS) assert.equal(r[c], null, `${c} shown with the switch off: ${ch} ${r.bucket_start}`)
+        }
+      }
+      // the three failures of the customer turn, the cells a threshold reads
+      const cells = await labelCells([CHAT, WHATSAPP])
+      const user = cells.filter((c) => c.actor_type === 'user')
+      assert.equal(user.length, 2 * 3 * 12)
+      for (const c of user) {
+        assert.deepEqual([c.state, c.reasons, c.value], ['not_configured', ['sentiment_switch_off'], null],
+          `${c.channel_id} ${c.metric} ${c.bucket_start}`)
+      }
+      for (const c of cells.filter((x) => x.actor_type !== 'user')) assert.equal(c.state, 'not_applicable')
+      // MECA is not the switch's
+      assert.equal(pick(rows, CHAT, 'meca', 0).state, 'observed')
+      assert.equal(pick(rows, CHAT, 'meca', 0).labelled, 2)
+      // a channel that declares no orga_conversation keeps its own reason, alone
+      for (const r of (await panel([VOICE])).filter((x) => x.source === 'orga')) {
+        assert.deepEqual(r.reasons, ['capability_not_declared:orga_conversation'])
+      }
+    })
+  })
+
+  test('22b · on, with the acceptance, the same rows read observed again; nothing in proj_sentiment moved', async () => {
+    await inTx(async () => {
+      await orgaClean(CHAT, 0)
+      const sum = async () => (await db.query(`
+        SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) AS m FROM bob.proj_sentiment t`)).rows[0].m
+      const before = await sum()
+      await switchTo(CHAT, false)
+      assert.equal(pick(await panel([CHAT]), CHAT, 'orga', 0).labelled, null)
+      await switchTo(CHAT, true)
+      const r = pick(await panel([CHAT]), CHAT, 'orga', 0)
+      assert.equal(r.state, 'observed')
+      assert.equal(r.labelled, 8)
+      assert.ok(!r.reasons.includes('sentiment_switch_off'))
+      assert.equal(await sum(), before)
+    })
+  })
+
+  test('22c · the switch is turned on only with the reference of a written acceptance', async () => {
+    await inTx(async () => {
+      for (const ref of [null, '', '   ']) {
+        const e = await refusal(`INSERT INTO bob.sentiment_switch (org_id, channel_id, switched_on, acceptance_ref)
+          VALUES ($1, $2, true, $3)
+          ON CONFLICT (org_id, channel_id) DO UPDATE SET switched_on = true, acceptance_ref = EXCLUDED.acceptance_ref`,
+        [TENANT_A, CHAT, ref])
+        assert.ok(e, `switched on with acceptance_ref ${JSON.stringify(ref)}`)
+      }
+      // off needs nothing, and a new row is off by default
+      await db.query('DELETE FROM bob.sentiment_switch WHERE channel_id = $1', [CHAT])
+      await db.query('INSERT INTO bob.sentiment_switch (org_id, channel_id) VALUES ($1, $2)', [TENANT_A, CHAT])
+      const { rows: [r] } = await db.query('SELECT switched_on FROM bob.sentiment_switch WHERE channel_id = $1', [CHAT])
+      assert.equal(r.switched_on, false)
+    })
+  })
+
+  test('22d · tenancy: bob_app writes its own organization\'s switch and nothing else; another organization\'s row never turns a channel on', async () => {
+    await inTx(async () => {
+      assert.equal(await appRefusal(`UPDATE bob.sentiment_switch SET switched_on = false WHERE channel_id = $1`, [CHAT]), null)
+      assert.ok(await appRefusal(`INSERT INTO bob.sentiment_switch (org_id, channel_id, switched_on, acceptance_ref)
+        VALUES ($1, $2, true, 'x')`, [TENANT_B, B_CHAT]), 'bob_app wrote another organization\'s switch')
+      const trunc = await appRefusal('TRUNCATE bob.sentiment_switch')
+      assert.ok(trunc && /permission denied/.test(trunc.message), 'TRUNCATE: ' + trunc?.message)
+      // tenant A's row naming tenant B's channel: B's channel stays off
+      await db.query('DELETE FROM bob.sentiment_switch WHERE channel_id = $1', [B_CHAT])
+      await db.query(`INSERT INTO bob.sentiment_switch (org_id, channel_id, switched_on, acceptance_ref)
+        VALUES ($1, $2, true, 'x')`, [TENANT_A, B_CHAT])
+      await sent(B_CHAT, 'orga', 0, { s4: 3 }, { org: TENANT_B })
+      const b = pick(await panel([B_CHAT], { org: TENANT_B }), B_CHAT, 'orga', 0)
+      assert.deepEqual([b.state, b.reasons, b.labelled], ['not_configured', ['sentiment_switch_off'], null])
+      assert.deepEqual((await read('SELECT org_id FROM bob.sentiment_switch', [], TENANT_B)).map((r) => r.org_id)
+        .filter((o) => o !== TENANT_B), [], 'B reads A\'s switch')
+      for (const [role, want] of [['bob_app', 'SELECT,INSERT,UPDATE,DELETE'], ['authenticated', 'SELECT'],
+        ['bob_feeder', ''], ['bob_ai_ro', ''], ['anon', ''], ['service_role', ''], ['public', '']]) {
+        const { rows } = await db.query(`
+          SELECT string_agg(p, ',' ORDER BY o) AS held
+            FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) WITH ORDINALITY u(p, o)
+           WHERE CASE WHEN $1 = 'public'
+                      THEN EXISTS (SELECT 1 FROM pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+                                    WHERE c.oid = 'bob.sentiment_switch'::regclass AND a.grantee = 0
+                                      AND a.privilege_type = u.p)
+                      ELSE has_table_privilege($1, 'bob.sentiment_switch', u.p) END`, [role])
+        assert.equal(rows[0].held ?? '', want, role)
+      }
+    })
+  })
+
+  test('22e · sentiment_switch_off is written in one place: bob_cell_state, found in the catalog', async () => {
+    const { rows } = await db.query(`
+      SELECT n.nspname || '.' || p.proname AS fn
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+         AND p.prokind IN ('f', 'p')
+         AND pg_get_functiondef(p.oid) LIKE '%sentiment\\_switch\\_off%'
+       ORDER BY 1`)
+    assert.deepEqual(rows.map((r) => r.fn), ['bob.bob_cell_state'])
+  })
+
+  test('23 · an auto-off period reads as classifier_down, never as abstained, the identity holds, and a threshold on classifier_down sees it the same day', async () => {
+    await inTx(async () => {
+      await switchTo(CHAT, true)
+      await orgaClean(CHAT, 0)                                  // before: 8 labelled, 1 abstained, 1 missing
+      await sent(CHAT, 'orga', 1, { s1: 3, s3: 1 })               // the bench goes stale inside the bucket
+      await fail(CHAT, 1, { abstained: 0, classifier_down: 6, label_missing: 0, turns: 10 })
+      await sent(CHAT, 'orga', 2, { s0: 0 })                      // off the whole bucket: the observed zero
+      await fail(CHAT, 2, { abstained: 0, classifier_down: 7, label_missing: 0, turns: 7 })
+      const rows = await panel([CHAT])
+      for (const [i, down] of [[1, 6], [2, 7]]) {
+        const r = pick(rows, CHAT, 'orga', i)
+        assert.equal(r.state, 'observed', `bucket ${i}`)
+        assert.ok(!r.reasons.includes('sentiment_switch_off'), `bucket ${i}: the auto-off read as the switch`)
+        assert.ok(!r.reasons.includes('accounting_gap'), `bucket ${i}: ${JSON.stringify(r.reasons)}`)
+        assert.equal(r.classifier_down, down, `bucket ${i}`)
+        assert.equal(r.abstained, 0, `bucket ${i}: the auto-off was added to abstained`)
+        assert.equal(r.labelled + r.abstained + r.classifier_down + r.label_missing, r.customer_turns, `bucket ${i}`)
+      }
+      const down = (await labelCells([CHAT])).find((c) => c.metric === 'classifier_down'
+        && c.actor_type === 'user' && c.bucket_start === at(2))
+      assert.deepEqual([down.state, down.value], ['observed', 7])
+
+      // Loud: a Slice 5 threshold on classifier_down breaches in the buckets of
+      // the auto-off. The switch turned off by hand is not a failure and does not.
+      await db.query(`INSERT INTO bob.threshold_configs (org_id, metric_id, upper_bound, scope_kind, scope_ref)
+        VALUES ($1, 'classifier_down', 1, 'entity', $2)`, [TENANT_A, CHAT])
+      const status = async () => (await read(`
+        SELECT bucket_start, status, reasons FROM bob.bob_threshold_status($1, $2::uuid[], $3, $4)
+         WHERE metric = 'classifier_down' AND actor_type = 'user' ORDER BY bucket_start`,
+      [TENANT_A, [CHAT], FROM, TO])).map((r) => ({ ...r, bucket_start: new Date(r.bucket_start).toISOString() }))
+      const on = await status()
+      assert.deepEqual(on.filter((r) => r.status === 'breach').map((r) => r.bucket_start), [at(1), at(2)])
+      await switchTo(CHAT, false)
+      const off = await status()
+      assert.deepEqual(off.filter((r) => r.status === 'breach'), [])
+      assert.ok(off.every((r) => r.reasons.includes('sentiment_switch_off')), JSON.stringify(off.slice(0, 2)))
     })
   })
 })
