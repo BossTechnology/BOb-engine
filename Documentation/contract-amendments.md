@@ -4838,3 +4838,40 @@ Seen red under four sabotages: the block leaves TRUNCATE, skips the column
 REFERENCES, revokes SELECT, or grants anything at all after the step. Its own check catches the last one even with
 the test's comparison off. Run by hand on `supabase/postgres:17.6.1.136` as
 `bob_migrador`: `arwdDxtm` became `arwd`, and the column REFERENCES went.
+
+## Febor B6 · `bob_autobotz_record_verification` moves into bob, for Bzzz's V15
+
+Found in the rehearsal of Febor's first install on model-01, 29 Nov 2026:
+Bzzz 8e7b793, engine d235954. `cadena` applied; the alta (B6) refused with
+rc=1, both findings V15, and rolled back. Bzzz commits cde0bef, 3bb0f5f,
+c411413 and b83c4e4 run V13 to V15 inside the alta's rehearsal, after the
+hand-over. V15 has two looks at SECURITY DEFINER code outside a neighbour's
+schemas:
+
+- text: a definer function owned by a superuser or a member of
+  `pg_read_all_data` / `pg_write_all_data`, outside bob, whose body, SQL body
+  or `SET search_path` names bob;
+- effect: a role that is not bob's and not a superuser, owner of any definer
+  function outside bob, that can reach something in bob.
+
+`public.bob_autobotz_record_verification` (RS-35) matched both: postgres's,
+definer, in public, writing `bob.autobotz`. The effect look listed the 42
+relations of bob because postgres can reach them, not because it owns them:
+the alta had already handed every one of them to `bob_migrador`. It is the
+only definer function postgres owns outside bob, so with it gone the effect
+look has no owner to name.
+
+The fix, release/febor-v1 only: `20261121195000_record_verification_into_bob.sql`
+moves it with `SET SCHEMA bob`, appended to the install chain, since only
+postgres can move it and bob_migrador cannot touch public. It keeps its body,
+its search_path, SECURITY DEFINER, and its ACL. The alta then hands it to
+bob_migrador, and V15 does not look inside bob. It fails on a box where the
+alta already ran (postgres holds no CREATE on bob there), so lab-02 and a
+port to main need another path.
+
+Guard: `scripts/owner-chain-check.mjs` §V runs both looks on the box layout
+(CI job "Chain applies as bob_migrador (O-3)"). The text look counts any owner
+that is not bob's, which is stricter than V15. The self-checks plant a definer
+function of postgres and one of supabase_admin, plus a relation of bob handed
+back to postgres, and each is seen. The guard was red on the commit before the
+fix.

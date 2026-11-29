@@ -1,0 +1,24 @@
+-- ════════════════════════════════════════════════════════════════════════════
+-- The AutoBotz verification moves into bob (Febor's B6, 29 Nov 2026).
+--
+-- public.bob_autobotz_record_verification (RS-35, 20261121100100) is SECURITY
+-- DEFINER, owned by postgres, and writes bob.autobotz. Bzzz's alta (8e7b793)
+-- runs V15 inside its rehearsal and refuses it twice: a definer function of a
+-- role that is not bob's, outside bob, that names bob; and postgres, owner of
+-- that one definer function outside bob, able to reach every relation in bob.
+-- Either way a trigger or a policy of bob_migrador would run as postgres.
+--
+-- In bob, the alta hands it to bob_migrador with everything else in the
+-- schema, and V15 does not look inside a neighbour's own schemas. It stays
+-- SECURITY DEFINER (the verdict columns are not the caller's to write) and
+-- runs as bob_migrador, which owns bob.autobotz. SET SCHEMA keeps the body,
+-- its pinned search_path and its ACL: EXECUTE for bob_app and authenticated,
+-- none for PUBLIC or anon. Both have USAGE on bob.
+--
+-- In the install chain, because only postgres can move it: it is postgres's
+-- until the alta, and bob_migrador cannot touch public. On a box where the
+-- alta already ran, postgres holds no CREATE on bob and this file fails: it
+-- is for a box installed from the empty base (Febor).
+-- ════════════════════════════════════════════════════════════════════════════
+
+ALTER FUNCTION public.bob_autobotz_record_verification(uuid, boolean, text) SET SCHEMA bob;

@@ -739,8 +739,11 @@ A name counts whether it is qualified or left to the function's own
 `search_path`. Not seen: a name built at run time with `EXECUTE format(…)`.
 Measured on 17.6.1.136 (and, before the alignment with #450, on 15):
 - Nothing in `bob` is left to another owner.
-- Of the functions outside `bob` that name it, one is SECURITY DEFINER,
-  `public.bob_autobotz_record_verification`, and keeps what it reads.
+- None of the functions outside `bob` that name it is SECURITY DEFINER:
+  `bob_autobotz_record_verification`, the one that was, lives in `bob` since
+  `20261121195000` (Febor's B6: Bzzz's V15 refuses a definer function outside
+  a neighbour's schemas that reaches them). `scripts/owner-chain-check.mjs` §V
+  runs V15's two looks.
 - `bob.proj_ensure_partition` creates a new month as `bob_migrador`.
 
 Not measured: what the hand-over changes for the other SECURITY DEFINER
