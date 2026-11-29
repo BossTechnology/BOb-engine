@@ -5331,3 +5331,90 @@ that is not bob's, which is stricter than V15. The self-checks plant a definer
 function of postgres and one of supabase_admin, plus a relation of bob handed
 back to postgres, and each is seen. The guard was red on the commit before the
 fix.
+
+## Slice 4b · Topics and terms, the part that does not wait for D55 — built (29 Nov)
+
+Spec: `docs/slice-4b-topics.md` (#79). Henry's answers of 29 Nov: P1 a, P2 a,
+P3 b, P4 c, P5 a, P6 a, P7 a, P8 a, P9 a, P10 a, P11 a, P12 a; the P11 value,
+5, the same day. Built on `release/febor-v2` (`f105457`), test first. Three
+migrations in the resto, `20261201100000` to `20261201100200`, applied as
+`bob_migrador`; nothing in `supabase/provision/` and the install chain does not
+change. Tests: `tests/slice4b-topics.test.mjs` (database) and
+`tests/slice4b-terms.test.mjs` (the feeder's rules, no database).
+
+**Nothing of D55 is built:** no projection (`proj_topics_conversation`,
+`proj_topics_turn`, `proj_terms`), no read function, no row of
+`bob.cell_catalog`, no writer of terms. The count of eight does not move, so P1
+changes nothing yet. Guards G1 to G4, G16's projection half, G17, G18 and G20's
+database half wait with them.
+
+### Proposed for 0.6 · accepted by Henry, not by Federico
+
+1. **F-70 · three capabilities (P6 a) — contract change, §9.1.** The CHECK of
+   `channel_capabilities` goes from fourteen values to seventeen:
+   `topics_conversation`, `topics_turn` and `terms`. A voice channel that does
+   not declare `topics_turn` shows its questions and actions as «not
+   configured», by declaration and never by its channel type (Relevo task 10).
+   Proposed under 0.6, **aceptado por Henry** (29 Nov, his answer to P6). No
+   metric of the catalog requires them yet. `20261201100200`.
+2. **F-65 · the feeder writes one configuration datum (P2 a).** §1 and §9 say
+   configuration is written by `bob_app`. A proposed topic is written by the
+   feeder, through one named definer, `bob.topic_register_proposed(org, label)`,
+   and through nothing else.
+3. **F-64, its first half · the bob_app grants guard (§10).** A per-organization
+   configuration with a composite key (`bob.topics`, and every non-projection
+   table with a foreign key to it) holds SELECT, INSERT and UPDATE and no
+   DELETE; `bob.topic_rejections` is read-only for bob_app. The «eight» of §6
+   and §10 stays until a projection arrives.
+4. **F-68 · folding without an approved extension (P7 a).**
+   `bob.topic_label_norm` is `IMMUTABLE`, `lower()` and `translate()` over a fixed
+   map; `unaccent` is not installed. The feeder's copy is `feeder/terms.mjs`,
+   compared with it on a shared list (§12).
+5. **F-71, in part · text in bob (P9 a), retention and offboarding (P12 a).**
+   `topics.label` and `topic_rejections.label_norm` take drone text, redacted
+   upstream; the database cannot check it. `bob.topic_rejections_prune()`
+   (13 months by `last_seen_at`, not scheduled until the P5 timer exists) and
+   `bob.topic_registry_offboard(org)` run as their owner; no running role holds
+   DELETE.
+6. **F-72 · the first state is `proposed`, not `pending`.**
+7. **P11 a · the term minimum.** `bob.topic_config.term_min_count`, default 5
+   (Henry, 29 Nov), NULL allowed. That default is the one place the value is
+   set. An organization with no `topic_config` row, or with NULL, has declared
+   nothing and no term is written. The feeder applies it before writing
+   (`termsToWrite` in `feeder/terms.mjs`), folding and summing first; how it
+   reads the value is the drone's frontier (§12), not built.
+
+### Choices the build made, for Henry
+
+- **The version of the term list has no column.** §7 puts
+  `topic_config.term_list_version` behind a definer trigger, and P2 a allows one
+  definer in this slice. So each topic and alias carries `list_changes`, moved
+  by one by an invoker trigger when the row enters or leaves the drone's list,
+  and `bob.topic_term_list_version(org)` sums them. It moves by one per change,
+  and no role writes it, the owner included (G21).
+- **Who may propose.** A topic is born `proposed` only through the function
+  (the trigger checks that the writer is the table's owner); a person's topic
+  is born `registered`, a drone's `proposed`, nothing is born `retired`.
+- **`cap` on a rejection** is recorded only for `cap_reached`; NULL for the
+  other three reasons.
+- **The function holds the feeder to its claim** (F-22): another organization
+  than the claim's, or no claim, raises 42501. An empty label or one over 120
+  characters raises 22023: a feeder mistake, not a rejection.
+- **Term discards** are counted by distinct folded term, with two reasons the
+  spec does not list: `term_empty` and `min_count_not_declared`.
+- **The alias lock.** The two triggers and the function take the same advisory
+  lock per organization, so a label and an alias written at once cannot both
+  pass the collision check.
+
+### Seen failing first — in part
+
+Both test files were committed before the migrations (`396e844`). The pure
+file (`slice4b-terms`) was red locally, with no module. In CI (run
+46319092197) the schema job went red on the first guard that moved, the bob_app
+grants guard in `slice2-schema` («the registry discovery found nothing»), and
+the job stops at its first red step: **`slice3-cell-state` (the count of 17)
+and `slice4b-topics` did not run on that commit, so they were not seen red one
+by one.** A temporary commit that ran them first was not made: the edit of
+`.github/workflows/ci.yml` it needed was refused in that session, and it was
+left to Henry. The discovery guards (G6, G9, G13) carry a self-check that plants
+the spec's sabotage in a rolled-back transaction and must see it.
