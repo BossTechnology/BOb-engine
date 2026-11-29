@@ -166,6 +166,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice4-sentiment.test.mjs
+      - name: Slice 4b · the topic registry, the cap and its rejection row, the list version, the term minimum, the three capabilities (the part that does not wait for D55)
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/slice4b-terms.test.mjs tests/slice4b-topics.test.mjs
       - name: Who may sign in · bob_app reads its organization's users, signing up makes no row, provisioning, the box warning
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
