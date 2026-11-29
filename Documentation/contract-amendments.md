@@ -5268,3 +5268,30 @@ next to the feeder's code.
   `BOB_FEEDER_DB_URL` fallback removed. Not sabotaged: the rule that no message carries the
   password (the messages only ever use `e.code`).
 - **Not proved.** Not run against a box or a real database.
+
+## Feeder: the KEY=VALUE login, after the security review of #77
+
+- **Why.** The review of #77 (merged as 5b2e37c) found three medium issues in `readDbUrl`:
+  the host was neither validated nor escaped (`BOB_FEEDER_DB_HOST='x@evil.example'` makes
+  pg-connection-string connect to `evil.example` with the password; `/`, `?`, `#` change
+  host, `sslmode` and `options`), the three login modes combined silently (a URL won over
+  the file), and nothing stopped `BOB_FEEDER_CLAVE` from coming from the environment.
+- **What `readConfig` does now.** Exactly one of `BOB_FEEDER_DB_URL_FILE`, `BOB_FEEDER_DB_URL`,
+  `BOB_FEEDER_ENV_FILE`; two or more is a `ConfigError` naming them. This also changes the
+  old rule that the URL file won over the URL variable. `BOB_FEEDER_CLAVE` in the environment is a
+  `ConfigError` in every mode. The host must match `^[A-Za-z0-9.-]+$` or
+  `^\[[0-9a-fA-F:]+\]$`; the port must be digits, 1 to 65535. Name and user are escaped and
+  kept only if pg's own decoder gives them back (`decodeURI` for the name,
+  `decodeURIComponent` for the user). The password file (and the URL file) is read by
+  `readSecretFile`: a regular file checked on the open descriptor, at most 4096 bytes.
+  Error messages name variables and paths, never values.
+- **Seen failing.** The nine new or changed tests failed against 5b2e37c (with the new
+  exports stubbed so the file loaded). Then each guard was removed on its own and its test
+  turned red: host, port, name/user round trip, the mode check, the environment check, the
+  size check, the regular-file check, and a message that echoed the host (caught by the test
+  that looks for a sentinel password in every error message). The tests parse the URL with
+  the pg-connection-string that pg uses, not with `new URL`.
+- **Not proved.** Not run against a box or a real database. A bracketed IPv6 host passes the
+  check, but pg-connection-string hands it to pg with its brackets; that it connects was not
+  tried. `.env.example` still shows `BOB_FEEDER_CLAVE=` as if it were a variable (left to
+  Henry; the `.env.example` guard now skips that key).
