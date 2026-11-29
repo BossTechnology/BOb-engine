@@ -46,6 +46,10 @@ Términos del proyecto y su significado exacto. Úsalos en código, commits, doc
 | Almacén de verdad (*truth store*) | Lo que el alimentador consulta: `watermark()` y `events({from, to})`. `MemoryTruthStore` en los tests; `VecinosTruthStore` en la caja. | `feeder/vecinos-truth-store.mjs` |
 | Marca de agua de un canal (adaptador 3.7) | El mínimo de `ingerido_hasta` entre las fuentes del canal, no el máximo: la fuente más lenta es la que completa un bucket. No decide cuándo sellar (lo decide el rezago declarado): sirve para ver que esa declaración sigue siendo cierta. | `feeder/README.md` |
 | A-11 / A-12 | Números del registro para lo que en Relevo se llamó A-07 (drill-through de miembros) y A-09 (conteo de abstenciones). | `contract-amendments.md` |
+| Peso mecánico (`mechanical_weight`) | Un número de 0 a 1 por organización en `bob.sentiment_config`: cuánto pesa MECA en la mezcla con ORGA. NULL = sin mezcla; 0 es un peso (todo ORGA). Se lee al consultar y no se guarda en ninguna lectura. | Spec Slice 4 §3.3, §6 (U1, F-61) |
+| Mezcla (`blended`) | Fila del panel de sentimiento con `(1 − w)·proporción ORGA + w·proporción MECA`, sobre proporciones y no conteos. Solo tiene cifra si las dos fuentes están observadas con `labelled > 0`; si no, trae `blend_source_absent:orga` o `:meca` y no renormaliza. | Spec Slice 4 §3.3, §13 |
+| `accounting_gap` | Motivo del panel: en un bucket sellado y observado de ORGA, `labelled + abstained + classifier_down + label_missing` no es `customer_turns`. Nada se renormaliza. | Spec Slice 4 §5 |
+| `blend_partial` | En el rollup de sentimiento, los canales que el peso no pudo mezclar en todo el marco (por ejemplo, sin `meca_rum`). | Spec Slice 4 §3.3 |
 
 ## Fuera de alcance
 Lo que este proyecto explícitamente NO hace.
