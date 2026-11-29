@@ -55,15 +55,16 @@ that names the variable and the file, never the password.
 Nothing in those variables can rewrite the connection (review of #77). Each of these is
 a `config_error` that names the variable, never its value:
 
-- a host that is not letters, digits, dots and hyphens, or an IPv6 address in brackets
-  (`[fd00::1]`): an `@`, `/`, `?` or `#` would move the password to another host or
+- a host that is not letters, digits, dots and hyphens, or a valid IPv6 address in brackets
+  (`[fd00::1]`; `[:]` and `[ffff]` are refused): an `@`, `/`, `?` or `#` would move the password to another host or
   change `sslmode`;
 - a port that is not digits only, from 1 to 65535 (`0x1538`, `1e3`, ` 5432` are refused);
 - a name or user that pg would not read back as given: pg decodes the name with
-  `decodeURI`, so a name with one of `; / ? : @ & = + $ , #` is refused;
+  `decodeURI`, so a name with one of `; / ? : @ & = + $ , #` is refused, and so is a name
+  that is only `.` or `..` (the URL parser would drop it and pg would get no database);
 - `BOB_FEEDER_CLAVE` set in the environment, in any mode: the password comes from the file;
-- a password file that is not a regular file, or is over 4 KB (the same for
-  `BOB_FEEDER_DB_URL_FILE`).
+- a password file that is not a regular file (a FIFO or a device is refused without
+  waiting on it), or is over 4 KB (the same for `BOB_FEEDER_DB_URL_FILE`).
 
 `BOB_FEEDER_DB_URL_FILE` (a file holding the whole URL) and `BOB_FEEDER_DB_URL` stay
 as the alternative for a laboratory. Set exactly one of the three ways: two at once is
