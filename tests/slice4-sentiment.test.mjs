@@ -12,6 +12,9 @@
 
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { project, readMaps } from '../feeder/reference-feeder.mjs'
 import {
   connect, loadFixture, loadRoster, loadFeederWorld, loadSlice3World, loadBr3Rulings,
   TENANT_A, TENANT_B,
@@ -806,7 +809,7 @@ describe('D55 · the sentimiento switch', () => {
     const { rows } = await db.query(`
       SELECT n.nspname || '.' || p.proname AS fn
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+       WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
          AND p.prokind IN ('f', 'p')
          AND pg_get_functiondef(p.oid) LIKE '%sentiment\\_switch\\_off%'
        ORDER BY 1`)
@@ -850,5 +853,74 @@ describe('D55 · the sentimiento switch', () => {
       assert.deepEqual(off.filter((r) => r.status === 'breach'), [])
       assert.ok(off.every((r) => r.reasons.includes('sentiment_switch_off')), JSON.stringify(off.slice(0, 2)))
     })
+  })
+})
+
+// ── F-62 · no MECA state from RUM signals, and never a zero ────────────────
+// F-62, version A, «propuesto, aceptado por Henry (29 nov)»: until Federico
+// gives the rule from proj_rum_signals to a state, no function of the database
+// or of the feeder derives a MECA state. MECA reads not_observed where meca_rum
+// is declared and the bucket is sealed, pending where no lag is declared, and
+// not_configured where meca_rum is not declared: never a 0. The blend has no
+// figure (blend_source_absent:meca) and is not renormalised. The code already
+// behaves so (F-60, §7); these pin it.
+describe('F-62 · MECA derives no state from RUM', () => {
+  test('F-62a · RUM rows alone give MECA no figure and no 0, in the panel, the cells, the blend and the rollup', async () => {
+    await inTx(async () => {
+      await orgaClean(CHAT, 0)
+      for (const ch of [CHAT, WEBSITE, WHATSAPP]) {
+        for (let i = 0; i < 3; i++) await rum(ch, i)
+      }
+      await weight(0.5)
+      const rows = await panel([CHAT, WEBSITE, WHATSAPP])
+      const want = {
+        [CHAT]: ['not_observed', ['no_liveness']],
+        [WEBSITE]: ['pending', ['lag_not_declared']],
+        [WHATSAPP]: ['not_configured', ['capability_not_declared:meca_rum']],
+      }
+      for (const ch of [CHAT, WEBSITE, WHATSAPP]) {
+        for (let i = 0; i < 3; i++) {
+          const m = pick(rows, ch, 'meca', i)
+          assert.deepEqual([m.state, m.reasons], want[ch], `${ch} bucket ${i}`)
+          for (const c of [...COUNTS, ...SHARES]) assert.equal(m[c], null, `${c} on MECA from RUM: ${ch} bucket ${i}`)
+        }
+      }
+      const b = pick(rows, CHAT, 'blended', 0)
+      assert.notEqual(b.state, 'observed')
+      assert.ok(b.reasons.includes('blend_source_absent:meca'), JSON.stringify(b.reasons))
+      for (const c of SHARES) assert.equal(b[c], null, `${c}: the blend was renormalised onto ORGA`)
+      for (const c of (await cells([CHAT, WEBSITE, WHATSAPP])).filter((x) => x.metric === 'meca')) {
+        assert.equal(c.value, null, `${c.channel_id} ${c.bucket_start}`)
+        assert.notEqual(c.state, 'observed', `${c.channel_id} ${c.bucket_start}`)
+      }
+      const r = Object.fromEntries((await rollup([CHAT, WEBSITE, WHATSAPP])).map((x) => [x.source, x]))
+      assert.notEqual(r.meca.state, 'observed')
+      for (const c of [...STATES.map((s) => `${s}_count`), 'labelled']) assert.equal(r.meca[c], null, c)
+      if (r.blended) for (const c of SHARES) assert.equal(r.blended[c], null, c)
+    })
+  })
+
+  test('F-62b · the reference feeder writes no meca rows and no proj_rum_signals, whatever the truth store holds', async () => {
+    const load = (f) => JSON.parse(readFileSync(resolve(import.meta.dirname, '../supabase/tests/fixtures', f), 'utf8'))
+    const a = load('feeder_events.json')
+    const b = load('slice3_events.json')
+    // Events a RUM source or a MECA labeller could send, on the website, which
+    // declares meca_rum: none of them may become a MECA state.
+    const rumLike = [
+      { event_name: 'rum_signal', attributes: { signal: 'rage_click', session_id: 'r1' } },
+      { event_name: 'rum_signal', attributes: { signal: 'clean_session', session_id: 'r2' } },
+      { event_name: 'meca_label', attributes: { turn_id: 'r3', 'meca.state': 's0' } },
+      { event_name: 'orga_label', attributes: { turn_id: 'r4', 'meca.state': 's4', source: 'meca' } },
+    ].map((e, i) => ({ event_time: `2026-11-18T14:0${i}:00Z`, 'bzzz.tenant': 'tenant-a',
+      source_key: 'tenant-a.web', correlation_id: `rum-${i}`, ...e }))
+    const maps = await readMaps(db)
+    const out = project([...a.events, ...b.events, ...rumLike], maps, a.watermark,
+      { from: '2026-11-01T00:00:00Z', to: '2026-12-01T00:00:00Z' })
+    assert.ok(out.tenants.length > 0)
+    assert.ok(out.tenants.some((t) => t.proj_sentiment.length > 0), 'the feeder wrote no sentiment at all')
+    for (const t of out.tenants) {
+      assert.deepEqual(t.proj_sentiment.filter((r) => r.source !== 'orga'), [], 'a non-ORGA sentiment row')
+      assert.deepEqual(t.proj_rum_signals ?? [], [], 'the feeder wrote RUM signals')
+    }
   })
 })
