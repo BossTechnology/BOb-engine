@@ -15,7 +15,8 @@
 // It prints one JSON line per event to stdout, and never a credential: the files
 // are named, the database URL is not echoed.
 
-import { readFileSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
+import { readFileSync, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from 'node:fs'
+import { isIPv6 } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import {
   VecinosTruthStore, VecinosError, DEFAULT_WINDOW_SECONDS, MAX_PAGE_LIMIT,
@@ -33,7 +34,7 @@ const int = (env, name, def, { min = 0, max = Infinity, multipleOf = 1 } = {}) =
   const n = Number(raw)
   if (!Number.isInteger(n) || n < min || n > max || n % multipleOf !== 0) {
     throw new ConfigError(`${name} must be an integer from ${min} to ${max === Infinity ? 'any' : max}` +
-      `${multipleOf > 1 ? `, a multiple of ${multipleOf}` : ''}; got ${JSON.stringify(raw)}`)
+      `${multipleOf > 1 ? `, a multiple of ${multipleOf}` : ''}`)
   }
   return n
 }
@@ -50,10 +51,12 @@ const LOGIN_MODES = ['BOB_FEEDER_DB_URL_FILE', 'BOB_FEEDER_DB_URL', 'BOB_FEEDER_
 
 // The password file: a regular file of at most MAX_SECRET_FILE_BYTES, checked on the
 // descriptor that is read (not on the path, which could change in between). A FIFO or a
-// device is refused before anything is read from it.
+// device is refused before anything is read from it. It is opened O_NONBLOCK so that
+// opening a FIFO returns at once (a plain open would wait for a writer) and the fstat
+// below can refuse it.
 export function readSecretFile(path, max = MAX_SECRET_FILE_BYTES) {
   const fail = (code) => Object.assign(new Error(code), { code })
-  const fd = openSync(path, 'r')
+  const fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
   try {
     const st = fstatSync(fd)
     if (!st.isFile()) throw fail('ENOTREGULAR')
@@ -119,7 +122,7 @@ function readDbUrl(env, readSecret) {
   }
   if (!env.BOB_FEEDER_DB_HOST) throw new ConfigError('BOB_FEEDER_DB_HOST is not set (see .env.example)')
   const host = env.BOB_FEEDER_DB_HOST
-  if (!HOST.test(host)) {
+  if (!HOST.test(host) || (host.startsWith('[') && !isIPv6(host.slice(1, -1)))) {
     throw new ConfigError('BOB_FEEDER_DB_HOST must be a name or address of letters, digits, dots and hyphens, ' +
       'or an IPv6 address in brackets')
   }
@@ -128,7 +131,11 @@ function readDbUrl(env, readSecret) {
     throw new ConfigError('BOB_FEEDER_DB_PORT must be digits only, from 1 to 65535')
   }
   const port = int(env, 'BOB_FEEDER_DB_PORT', 5432, { min: 1, max: 65535 })
-  const name = escaped('BOB_FEEDER_DB_NAME', env.BOB_FEEDER_DB_NAME || 'postgres', decodeURI)
+  const dbName = env.BOB_FEEDER_DB_NAME || 'postgres'
+  // Only the name goes in the path: the URL parser resolves a segment of dots, so pg would get no
+  // database. (The user sits before the @, where dots are ordinary characters.)
+  if (/^\.{1,2}$/.test(dbName)) throw new ConfigError('BOB_FEEDER_DB_NAME cannot be only dots (a path segment)')
+  const name = escaped('BOB_FEEDER_DB_NAME', dbName, decodeURI)
   const user = escaped('BOB_FEEDER_DB_USER', env.BOB_FEEDER_DB_USER || 'bob_feeder', decodeURIComponent)
 
   let text

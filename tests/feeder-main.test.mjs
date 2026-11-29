@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -187,6 +188,58 @@ describe('the KEY=VALUE login does not let a variable rewrite the connection (re
       assert.equal(c.user, user, user); assert.equal(c.host, 'db'); assert.equal(c.database, 'postgres')
     }
     refused({ BOB_FEEDER_DB_USER: 'a\uD800b' }, 'BOB_FEEDER_DB_USER')
+  })
+
+  test('a name of "." or ".." is refused (the URL parser would drop it and pg would get no database); %2e stays literal', () => {
+    for (const bad of ['.', '..']) {
+      assert.throws(() => readConfig(env({ BOB_FEEDER_DB_NAME: bad }), rt),
+        (e) => e instanceof ConfigError && e.message.includes('BOB_FEEDER_DB_NAME') && !e.message.includes(`"${bad}"`) &&
+          !e.message.includes(SENTINEL), bad)
+    }
+    for (const name of ['%2e', '%2e%2e', '.a', 'a.']) {
+      assert.equal(parse(readConfig(env({ BOB_FEEDER_DB_NAME: name }), rt).dbUrl).database, name, name)
+    }
+    // The user sits before the @, where "." is an ordinary character: it must still reach pg intact.
+    for (const user of ['.', '..']) assert.equal(parse(readConfig(env({ BOB_FEEDER_DB_USER: user }), rt).dbUrl).user, user)
+  })
+
+  test('a bracketed host that is not an IPv6 address is refused; a valid one still passes', () => {
+    for (const bad of ['[:]', '[ffff]', '[::::]', '[1:2:3]', '[::g]', '[]']) {
+      refused({ BOB_FEEDER_DB_HOST: bad }, 'BOB_FEEDER_DB_HOST')
+    }
+    for (const ok of ['[::1]', '[fd00::1]', '[2001:db8::8a2e:370:7334]']) {
+      assert.equal(new URL(readConfig(env({ BOB_FEEDER_DB_HOST: ok }), rt).dbUrl).hostname, ok, ok)
+    }
+  })
+
+  test('a number that is out of range does not repeat the value in the message', () => {
+    assert.throws(() => readConfig({ ...ENV, BOB_VECINOS_PAGE_LIMIT: SENTINEL }, readText),
+      (e) => e instanceof ConfigError && e.message.includes('BOB_VECINOS_PAGE_LIMIT') && !e.message.includes(SENTINEL))
+  })
+
+  test('a FIFO named by a login variable is refused with ENOTREGULAR, not waited on', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feeder-fifo-'))
+    try {
+      const fifo = join(dir, 'pipe')
+      execFileSync('mkfifo', [fifo])
+      // In a child with a short timeout, so that a blocking open fails this test instead of hanging the suite.
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e',
+        `import { readSecretFile } from ${JSON.stringify(new URL('../feeder/main.mjs', import.meta.url).href)};
+         try { readSecretFile(${JSON.stringify(fifo)}) } catch (e) { console.log(e.code) }`],
+      { timeout: 3000, encoding: 'utf8' })
+      assert.equal(child.error, undefined, 'the open of a FIFO blocked')
+      assert.equal(child.stdout.trim(), 'ENOTREGULAR')
+      for (const name of ['BOB_FEEDER_ENV_FILE', 'BOB_FEEDER_DB_URL_FILE']) {
+        const real = env(name === 'BOB_FEEDER_ENV_FILE' ? { BOB_FEEDER_ENV_FILE: fifo } : { BOB_FEEDER_ENV_FILE: undefined, BOB_FEEDER_DB_HOST: undefined, BOB_FEEDER_DB_URL_FILE: fifo })
+        for (const k of Object.keys(real)) if (real[k] === undefined) delete real[k]
+        const c = spawnSync(process.execPath, ['--input-type=module', '-e',
+          `import { readConfig } from ${JSON.stringify(new URL('../feeder/main.mjs', import.meta.url).href)};
+           try { readConfig(${JSON.stringify(real)}) } catch (e) { console.log(e.constructor.name, e.message) }`],
+        { timeout: 3000, encoding: 'utf8' })
+        assert.equal(c.error, undefined, `${name}: blocked`)
+        assert.match(c.stdout, /^ConfigError .*ENOTREGULAR/, name)
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   test('BOB_FEEDER_CLAVE in the environment is a ConfigError, in any mode: the password comes from the file', () => {
