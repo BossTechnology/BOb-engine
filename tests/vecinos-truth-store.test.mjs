@@ -90,6 +90,22 @@ describe('paging', () => {
     })
   })
 
+  test('pages cut in the middle of one event_time lose no row and repeat none', async () => {
+    // Eleven events at ONE instant (same time, same correlation_id, different event_id),
+    // then five more instants of three each. A page of 4 ends inside the big group.
+    const at = T0 + 3_600_000
+    const same = Array.from({ length: 11 }, (_, i) => ev(at, { correlation_id: 'c-same', event_id: `ev-same-${i}` }))
+    const rest = Array.from({ length: 15 }, (_, i) => ev(at + (1 + Math.floor(i / 3)) * 1000, { event_id: `ev-rest-${i}` }))
+    await withFake({ events: [...rest, ...same] }, async ({ make, fake }) => {
+      const got = await make({ pageLimit: 4 }).events({ from: FROM, to: TO })
+      assert.equal(got.length, 26)
+      assert.deepEqual(new Set(got.map((e) => e.event_id)),
+        new Set([...same, ...rest].map((e) => e.event_id)))
+      assert.equal(got.filter((e) => e.event_time === new Date(at).toISOString()).length, 11)
+      assert.equal(fake.requests.filter((r) => r.view === 'eventos').length, 7)   // ceil(26 / 4)
+    })
+  })
+
   test('a page limit above 500 is refused when the store is built', () => {
     const base = { baseUrl: 'https://localhost:1', ca: 'x', cert: 'x', key: 'x' }
     assert.throws(() => new VecinosTruthStore({ ...base, pageLimit: 501 }), /pageLimit/)
