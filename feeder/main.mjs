@@ -15,7 +15,7 @@
 // It prints one JSON line per event to stdout, and never a credential: the files
 // are named, the database URL is not echoed.
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import {
   VecinosTruthStore, VecinosError, DEFAULT_WINDOW_SECONDS, MAX_PAGE_LIMIT,
@@ -38,12 +38,33 @@ const int = (env, name, def, { min = 0, max = Infinity, multipleOf = 1 } = {}) =
   return n
 }
 
-// The login of bob_feeder, in the order of least surprise for whoever used it before:
-// a full URL file, a full URL variable (laboratory), and then the box's way: host, port,
-// name and user as variables and the password from a KEY=VALUE file (BOB_FEEDER_CLAVE),
-// because the box refuses any mounted file that holds a URL with a password in it.
-// No message here carries the password, nor the contents of a file.
+// The login of bob_feeder, in exactly one of three ways: a full URL file, a full URL
+// variable (laboratory), or the box's way: host, port, name and user as variables and the
+// password from a KEY=VALUE file (BOB_FEEDER_CLAVE), because the box refuses any mounted
+// file that holds a URL with a password in it. Two ways at once is a ConfigError, not a
+// silent choice. No message here carries the password, the contents of a file, nor the
+// value of a variable: they name the variable.
 export const PASSWORD_KEY = 'BOB_FEEDER_CLAVE'
+export const MAX_SECRET_FILE_BYTES = 4096
+const LOGIN_MODES = ['BOB_FEEDER_DB_URL_FILE', 'BOB_FEEDER_DB_URL', 'BOB_FEEDER_ENV_FILE']
+
+// The password file: a regular file of at most MAX_SECRET_FILE_BYTES, checked on the
+// descriptor that is read (not on the path, which could change in between). A FIFO or a
+// device is refused before anything is read from it.
+export function readSecretFile(path, max = MAX_SECRET_FILE_BYTES) {
+  const fail = (code) => Object.assign(new Error(code), { code })
+  const fd = openSync(path, 'r')
+  try {
+    const st = fstatSync(fd)
+    if (!st.isFile()) throw fail('ENOTREGULAR')
+    if (st.size > max) throw fail('ETOOBIG')
+    const buf = Buffer.alloc(max + 1)
+    let n = 0; let r
+    while (n < buf.length && (r = readSync(fd, buf, n, buf.length - n, null)) > 0) n += r
+    if (n > max) throw fail('ETOOBIG')
+    return buf.subarray(0, n).toString('utf8')
+  } finally { closeSync(fd) }
+}
 
 function readKeyValue(text, key) {
   let found = null
@@ -59,9 +80,35 @@ function readKeyValue(text, key) {
   return found
 }
 
-function readDbUrl(env, readText) {
+// A host is a plain name or address, or a bracketed IPv6 address: nothing that the URL
+// parser could read as user info (@), path (/), query (?) or fragment (#).
+const HOST = /^[A-Za-z0-9.-]+$|^\[[0-9a-fA-F:]+\]$/
+
+// pg-connection-string decodes the user with decodeURIComponent but the database name
+// with decodeURI, which leaves %2F, %23 and the rest of the reserved set escaped. So a
+// piece goes into the URL only if pg's decoder gives it back as it was.
+function escaped(name, value, decode) {
+  let out
+  try { out = encodeURIComponent(value) } catch {
+    throw new ConfigError(`${name} is not valid text`)
+  }
+  if (decode(out) !== value) {
+    throw new ConfigError(`${name} has a character pg would not read back (one of ; / ? : @ & = + $ , #)`)
+  }
+  return out
+}
+
+function readDbUrl(env, readSecret) {
+  if (env[PASSWORD_KEY] !== undefined) {
+    throw new ConfigError(`${PASSWORD_KEY} is set in the environment: the password goes in the file that ` +
+      'BOB_FEEDER_ENV_FILE names, never in a variable. Unset it')
+  }
+  const modes = LOGIN_MODES.filter((m) => env[m])
+  if (modes.length > 1) {
+    throw new ConfigError(`more than one database login is set (${modes.join(', ')}): set only one`)
+  }
   if (env.BOB_FEEDER_DB_URL_FILE) {
-    try { return readText(env.BOB_FEEDER_DB_URL_FILE).trim() } catch (e) {
+    try { return readSecret(env.BOB_FEEDER_DB_URL_FILE).trim() } catch (e) {
       throw new ConfigError(`BOB_FEEDER_DB_URL_FILE: cannot read ${env.BOB_FEEDER_DB_URL_FILE}: ${e.code ?? e.message}`)
     }
   }
@@ -70,24 +117,38 @@ function readDbUrl(env, readText) {
     throw new ConfigError('no database login: set BOB_FEEDER_ENV_FILE (a KEY=VALUE file with ' +
       `${PASSWORD_KEY}) and BOB_FEEDER_DB_HOST, or BOB_FEEDER_DB_URL_FILE / BOB_FEEDER_DB_URL (see .env.example)`)
   }
+  if (!env.BOB_FEEDER_DB_HOST) throw new ConfigError('BOB_FEEDER_DB_HOST is not set (see .env.example)')
+  const host = env.BOB_FEEDER_DB_HOST
+  if (!HOST.test(host)) {
+    throw new ConfigError('BOB_FEEDER_DB_HOST must be a name or address of letters, digits, dots and hyphens, ' +
+      'or an IPv6 address in brackets')
+  }
+  const rawPort = env.BOB_FEEDER_DB_PORT
+  if (rawPort !== undefined && rawPort !== '' && !/^[0-9]+$/.test(rawPort)) {
+    throw new ConfigError('BOB_FEEDER_DB_PORT must be digits only, from 1 to 65535')
+  }
+  const port = int(env, 'BOB_FEEDER_DB_PORT', 5432, { min: 1, max: 65535 })
+  const name = escaped('BOB_FEEDER_DB_NAME', env.BOB_FEEDER_DB_NAME || 'postgres', decodeURI)
+  const user = escaped('BOB_FEEDER_DB_USER', env.BOB_FEEDER_DB_USER || 'bob_feeder', decodeURIComponent)
+
   let text
-  try { text = readText(env.BOB_FEEDER_ENV_FILE) } catch (e) {
-    throw new ConfigError(`BOB_FEEDER_ENV_FILE: cannot read ${env.BOB_FEEDER_ENV_FILE}: ${e.code ?? e.message}`)
+  try { text = readSecret(env.BOB_FEEDER_ENV_FILE) } catch (e) {
+    throw new ConfigError(`BOB_FEEDER_ENV_FILE: cannot read ${env.BOB_FEEDER_ENV_FILE}: ${e.code ?? 'error'}`)
+  }
+  if (Buffer.byteLength(text, 'utf8') > MAX_SECRET_FILE_BYTES) {
+    throw new ConfigError(`BOB_FEEDER_ENV_FILE: ${env.BOB_FEEDER_ENV_FILE} is over ${MAX_SECRET_FILE_BYTES} bytes`)
   }
   const password = readKeyValue(text, PASSWORD_KEY)
   if (!password) throw new ConfigError(`BOB_FEEDER_ENV_FILE: ${env.BOB_FEEDER_ENV_FILE} has no ${PASSWORD_KEY}`)
-  if (!env.BOB_FEEDER_DB_HOST) throw new ConfigError('BOB_FEEDER_DB_HOST is not set (see .env.example)')
-  const port = int(env, 'BOB_FEEDER_DB_PORT', 5432, { min: 1, max: 65535 })
-  const name = env.BOB_FEEDER_DB_NAME || 'postgres'
-  const user = env.BOB_FEEDER_DB_USER || 'bob_feeder'
-  const host = env.BOB_FEEDER_DB_HOST.includes(':') && !env.BOB_FEEDER_DB_HOST.startsWith('[')
-    ? `[${env.BOB_FEEDER_DB_HOST}]` : env.BOB_FEEDER_DB_HOST
-  return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(name)}`
+  return `postgresql://${user}:${encodeURIComponent(password)}@${host}:${port}/${name}`
 }
 
 // Everything the entry point needs, from the environment and the files it names.
-// `readText` is injected so a test does not need the files.
-export function readConfig(env, readText = (p) => readFileSync(p, 'utf8')) {
+// `readText` is injected so a test does not need the files; the database login is read
+// with `readSecret`, which by default is readSecretFile and, when a test injects
+// `readText`, that same function.
+const readUtf8 = (p) => readFileSync(p, 'utf8')
+export function readConfig(env, readText = readUtf8, readSecret = readText === readUtf8 ? readSecretFile : readText) {
   const need = (name) => {
     if (!env[name]) throw new ConfigError(`${name} is not set (see .env.example)`)
     return env[name]
@@ -101,7 +162,7 @@ export function readConfig(env, readText = (p) => readFileSync(p, 'utf8')) {
   const url = need('BOB_VECINOS_URL')
   if (!/^https:\/\//.test(url)) throw new ConfigError('BOB_VECINOS_URL must be https:// : the service speaks mutual TLS')
 
-  const dbUrl = readDbUrl(env, readText)
+  const dbUrl = readDbUrl(env, readSecret)
 
   return {
     // The box's own tenant. Required: it is what keeps another tenant's event out
