@@ -1386,7 +1386,7 @@ So 3.7 delivers things that do not merge:
      the rebuild stops being complete. With the view named here, that change is
      a visible break of this contract, not a gap found when a rebuild is
      needed.
-   - **Order is part of the contract** (BOB-6, 28 Nov, Federico).
+   - **Order is part of the contract** (28 Nov, Federico).
      `v1/bob/eventos` returns a total, stable order, within a page and across
      pages, by `clave`: the event time in milliseconds padded to 13 digits,
      then `|` and `event_id`.
