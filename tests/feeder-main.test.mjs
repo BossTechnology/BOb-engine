@@ -7,7 +7,13 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { readConfig, readArgs, stepsOf, checkSources, run, ConfigError } from '../feeder/main.mjs'
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import {
+  readConfig, readArgs, stepsOf, checkSources, run, ConfigError, PASSWORD_KEY, readSecretFile, MAX_SECRET_FILE_BYTES,
+} from '../feeder/main.mjs'
 import { REPO_ROOT } from './helpers/db.mjs'
 
 const SECRET = 'postgres://bob_feeder:hunter2-not-a-real-password@db:5432/postgres'
@@ -56,10 +62,11 @@ describe('configuration', () => {
     assert.throws(() => readConfig({ ...ENV, BOB_VECINOS_KEY_FILE: '/s/missing.key' }, readText), /missing\.key/)
   })
 
-  test('the database URL can come from the variable; the file wins when both are set', () => {
+  test('the database URL can come from the variable; with the file too it is a ConfigError, not a silent choice', () => {
     const env = { ...ENV }; delete env.BOB_FEEDER_DB_URL_FILE
     assert.equal(readConfig({ ...env, BOB_FEEDER_DB_URL: 'postgres://x' }, readText).dbUrl, 'postgres://x')
-    assert.equal(readConfig({ ...ENV, BOB_FEEDER_DB_URL: 'postgres://x' }, readText).dbUrl, SECRET)
+    assert.throws(() => readConfig({ ...ENV, BOB_FEEDER_DB_URL: 'postgres://x' }, readText), (e) => e instanceof ConfigError &&
+      e.message.includes('BOB_FEEDER_DB_URL_FILE') && e.message.includes('BOB_FEEDER_DB_URL') && !e.message.includes('postgres://x'))
   })
 })
 
@@ -112,15 +119,121 @@ describe('the database login from a KEY=VALUE file (issue #76)', () => {
     assert.throws(() => readConfig(e2, r2), (e) => e instanceof ConfigError && e.message.includes('BOB_FEEDER_DB_PORT'))
   })
 
-  test('the full URL, if given, stays and wins: whoever used it before is not broken', () => {
-    const [env, rt] = withFile({ BOB_FEEDER_DB_URL: 'postgres://x' }, ENVFILE)
-    assert.equal(readConfig(env, rt).dbUrl, 'postgres://x')
-    assert.equal(readConfig({ ...env, BOB_FEEDER_DB_URL_FILE: '/s/feeder-db-url' }, rt).dbUrl, SECRET)
+  test('the file together with a URL is a ConfigError that names the variables, never their values', () => {
+    const cases = [
+      withFile({ BOB_FEEDER_DB_URL: SECRET }, ENVFILE),
+      withFile({ BOB_FEEDER_DB_URL_FILE: '/s/feeder-db-url' }, ENVFILE),
+      withFile({ BOB_FEEDER_DB_URL: SECRET, BOB_FEEDER_DB_URL_FILE: '/s/feeder-db-url' }, ENVFILE),
+    ]
+    for (const [env, rt] of cases) {
+      assert.throws(() => readConfig(env, rt), (e) => e instanceof ConfigError &&
+        e.message.includes('BOB_FEEDER_ENV_FILE') && /BOB_FEEDER_DB_URL/.test(e.message) &&
+        !e.message.includes(SECRET) && !e.message.includes('hunter2') && !e.message.includes(PASS) &&
+        !e.message.includes('/s/feeder'))
+    }
   })
 
   test('with nothing to connect with, the error names every way to give it', () => {
     assert.throws(() => readConfig(BASE, readText), (e) => e instanceof ConfigError &&
       ['BOB_FEEDER_ENV_FILE', 'BOB_FEEDER_DB_URL_FILE'].every((n) => e.message.includes(n)))
+  })
+})
+
+// The security review of #77: what reaches pg is what was configured, or nothing.
+describe('the KEY=VALUE login does not let a variable rewrite the connection (review of #77)', () => {
+  const SENTINEL = 'SENTINEL-clave-7f3a9c-not-real'
+  const BASE = { ...ENV }; delete BASE.BOB_FEEDER_DB_URL_FILE
+  const FILE = { '/s/feeder.env': `BOB_FEEDER_CLAVE=${SENTINEL}\n` }
+  const rt = (p) => (p in FILE ? FILE[p] : readText(p))
+  const env = (extra = {}) => ({ ...BASE, BOB_FEEDER_ENV_FILE: '/s/feeder.env', BOB_FEEDER_DB_HOST: 'db', ...extra })
+  // The parser pg itself uses (pg-connection-string, a dependency of pg): what it reads is what pg connects to.
+  const req = createRequire(import.meta.url)
+  const { parse } = req(req.resolve('pg-connection-string', { paths: [req.resolve('pg')] }))
+  const refused = (extra, name) => assert.throws(() => readConfig(env(extra), rt),
+    (e) => e instanceof ConfigError && e.message.includes(name) && !e.message.includes(SENTINEL), JSON.stringify(extra))
+
+  test('a host that is not a plain name or a bracketed IPv6 address is refused', () => {
+    for (const bad of ['x@evil.example', 'db/evil', 'db?sslmode=disable', 'db#x', 'db:6543', 'db evil', 'db%40x',
+      '[::1]/x', '[::1', 'dé.example', '']) {
+      if (bad === '') continue // empty is "not set", covered elsewhere
+      refused({ BOB_FEEDER_DB_HOST: bad }, 'BOB_FEEDER_DB_HOST')
+    }
+  })
+
+  test('a plain host and a bracketed IPv6 address reach pg as they were given', () => {
+    for (const host of ['db', 'db.internal-1.example', '10.0.0.7']) {
+      const c = parse(readConfig(env({ BOB_FEEDER_DB_HOST: host }), rt).dbUrl)
+      assert.equal(c.host, host); assert.equal(c.password, SENTINEL); assert.equal(c.sslmode, undefined)
+    }
+    assert.equal(new URL(readConfig(env({ BOB_FEEDER_DB_HOST: '[fd00::1]' }), rt).dbUrl).hostname, '[fd00::1]')
+  })
+
+  test('the port is digits only, from 1 to 65535', () => {
+    for (const bad of ['0x1538', '1e3', '+5432', ' 5432', '5432 ', '5432.0', '0', '65536', '-1']) {
+      refused({ BOB_FEEDER_DB_PORT: bad }, 'BOB_FEEDER_DB_PORT')
+    }
+    assert.equal(parse(readConfig(env({ BOB_FEEDER_DB_PORT: '6543' }), rt).dbUrl).port, '6543')
+  })
+
+  test('a name and a user reach pg intact, or are refused', () => {
+    for (const name of ['postgres', 'bob-db_1', 'a%b', 'cañón', 'a b']) {
+      assert.equal(parse(readConfig(env({ BOB_FEEDER_DB_NAME: name }), rt).dbUrl).database, name, name)
+    }
+    for (const bad of ['a/b', 'a#b', 'a?b', 'a;b', 'a@b', 'a:b', 'a&b', 'a=b', 'a+b', 'a$b', 'a,b']) {
+      refused({ BOB_FEEDER_DB_NAME: bad }, 'BOB_FEEDER_DB_NAME')
+    }
+    for (const user of ['bob_feeder', 'bob feeder@x', 'a/b#c?d:e', 'a%b']) {
+      const c = parse(readConfig(env({ BOB_FEEDER_DB_USER: user }), rt).dbUrl)
+      assert.equal(c.user, user, user); assert.equal(c.host, 'db'); assert.equal(c.database, 'postgres')
+    }
+    refused({ BOB_FEEDER_DB_USER: 'a\uD800b' }, 'BOB_FEEDER_DB_USER')
+  })
+
+  test('BOB_FEEDER_CLAVE in the environment is a ConfigError, in any mode: the password comes from the file', () => {
+    for (const e of [env({ BOB_FEEDER_CLAVE: SENTINEL }), { ...ENV, BOB_FEEDER_CLAVE: SENTINEL }, env({ BOB_FEEDER_CLAVE: '' })]) {
+      assert.throws(() => readConfig(e, rt), (x) => x instanceof ConfigError && x.message.includes('BOB_FEEDER_CLAVE') &&
+        !x.message.includes(SENTINEL))
+    }
+  })
+
+  test('a password file over the size limit is refused', () => {
+    const big = { '/s/feeder.env': `BOB_FEEDER_CLAVE=${SENTINEL}\n#${'x'.repeat(MAX_SECRET_FILE_BYTES)}\n` }
+    assert.throws(() => readConfig(env(), (p) => (p in big ? big[p] : readText(p))),
+      (e) => e instanceof ConfigError && e.message.includes('BOB_FEEDER_ENV_FILE') && !e.message.includes(SENTINEL))
+  })
+
+  test('readSecretFile refuses what is not a regular file, or is too big, and reads a small one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feeder-secret-'))
+    try {
+      writeFileSync(join(dir, 'ok.env'), `BOB_FEEDER_CLAVE=${SENTINEL}\n`)
+      writeFileSync(join(dir, 'big.env'), 'x'.repeat(MAX_SECRET_FILE_BYTES + 1))
+      mkdirSync(join(dir, 'a-dir'))
+      assert.equal(readSecretFile(join(dir, 'ok.env')), `BOB_FEEDER_CLAVE=${SENTINEL}\n`)
+      for (const p of [join(dir, 'big.env'), join(dir, 'a-dir'), '/dev/null']) {
+        assert.throws(() => readSecretFile(p), (e) => e.code === 'ENOTREGULAR' || e.code === 'ETOOBIG', p)
+      }
+      // Through readConfig, with the real reader: the code is named, the contents are not.
+      const real = env({ BOB_FEEDER_ENV_FILE: join(dir, 'big.env') })
+      assert.throws(() => readConfig(real, rt, readSecretFile), (e) => e instanceof ConfigError &&
+        e.message.includes('ETOOBIG') && !e.message.includes(SENTINEL))
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test('no error message carries the password from the file', () => {
+    const cases = [
+      { BOB_FEEDER_DB_HOST: 'x@evil.example' }, { BOB_FEEDER_DB_HOST: `${SENTINEL}/x` }, { BOB_FEEDER_DB_PORT: '1e3' },
+      { BOB_FEEDER_DB_NAME: 'a/b' }, { BOB_FEEDER_DB_USER: 'a\uD800b' }, { BOB_FEEDER_CLAVE: SENTINEL },
+      { BOB_FEEDER_DB_URL: 'postgres://x' }, { BOB_FEEDER_DB_URL_FILE: '/s/feeder-db-url' }, { BOB_FEEDER_DB_HOST: undefined },
+    ]
+    let n = 0
+    for (const extra of cases) {
+      const e = env(extra); for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k]
+      try { readConfig(e, rt); assert.fail(`no error for ${JSON.stringify(extra)}`) } catch (x) {
+        assert.ok(x instanceof ConfigError, `${JSON.stringify(extra)}: ${x.message}`)
+        assert.ok(!x.message.includes(SENTINEL), `the password is in: ${x.message}`); n++
+      }
+    }
+    assert.equal(n, cases.length)
   })
 })
 
@@ -293,7 +406,9 @@ describe('the documented environment', () => {
   // .env.example is the definition (CLAUDE.md): every variable the entry point reads is in it.
   test('.env.example names every BOB_VECINOS_* and BOB_FEEDER_* variable main.mjs reads', () => {
     const code = readFileSync(resolve(REPO_ROOT, 'feeder/main.mjs'), 'utf8')
+    // BOB_FEEDER_CLAVE is a key inside the file, not a variable: the environment must not carry it.
     const read = [...new Set([...code.matchAll(/\b(BOB_(?:VECINOS|FEEDER)_[A-Z_]+)\b/g)].map((m) => m[1]))]
+      .filter((v) => v !== PASSWORD_KEY)
     assert.ok(read.length >= 15, `found only ${read.length} variables in main.mjs`)
     const doc = readFileSync(resolve(REPO_ROOT, '.env.example'), 'utf8')
     for (const v of read) assert.match(doc, new RegExp(`^#?\\s*${v}=`, 'm'), `${v} is not in .env.example`)
