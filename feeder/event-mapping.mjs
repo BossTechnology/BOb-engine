@@ -76,6 +76,7 @@ export function kindOf(e) {
     // §6.4, §5: an uptime probe emitting on a timer, the second source of
     // liveness (F-28). attributes: uptime_seconds, observed_seconds.
     case 'uptime_probe': return 'probe'
+    case 'rum_signal': return 'rum'   // PLANTED BREAKAGE, red run only
     default: return 'other'
   }
 }
