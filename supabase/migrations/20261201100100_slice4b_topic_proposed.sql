@@ -26,7 +26,8 @@ CREATE TABLE bob.topic_rejections (
   id            BIGINT      GENERATED ALWAYS AS IDENTITY,
   label_norm    TEXT        NOT NULL,
   reason        TEXT        NOT NULL CHECK (reason IN
-                ('cap_reached', 'cap_not_declared', 'topic_retired', 'alias_collision')),
+                ('cap_reached', 'cap_not_declared', 'topic_retired', 'alias_collision',
+                 'label_invalid')),
   cap           INTEGER,
   first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -50,9 +51,12 @@ REVOKE ALL ON bob.topic_rejections
 GRANT SELECT ON bob.topic_rejections TO bob_app, authenticated;
 
 -- ── §6 · the auto-registration ──────────────────────────────────────────────
--- Returns the topic's id, or NULL with a rejection row. Raises only for what is
--- the caller's mistake: another organization than its claim (F-22), or a label
--- that is empty or longer than 120 once folded.
+-- Returns the topic's id, or NULL with a rejection row; never an error for a
+-- label (§6: one bad label must not abort the tenant's batch, nor every rebuild
+-- after it). A label that is empty or longer than 120 characters once folded is
+-- the row label_invalid, its label_norm cut to 120. The label is stored with
+-- its whitespace collapsed, so its length is the folded length. The only error
+-- is another organization than the claim's (F-22).
 CREATE FUNCTION bob.topic_register_proposed(p_org uuid, p_label text)
 RETURNS uuid
 LANGUAGE plpgsql
@@ -68,20 +72,25 @@ DECLARE
   the_cap   integer;
   proposed  bigint;
   why       text;
+  clean     text;
 BEGIN
   IF p_org IS NULL OR claim_org IS NULL OR claim_org <> p_org::text THEN
     RAISE EXCEPTION 'topic_register_proposed: the organization is not the one of the claim'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
   norm := bob.topic_label_norm(p_label);
-  IF norm IS NULL OR pg_catalog.length(norm) < 1 OR pg_catalog.length(p_label) > 120 THEN
-    RAISE EXCEPTION 'topic_register_proposed: a label is 1 to 120 characters'
-      USING ERRCODE = 'invalid_parameter_value';
+  clean := pg_catalog.btrim(pg_catalog.regexp_replace(p_label,
+    '[' || pg_catalog.chr(32) || pg_catalog.chr(9) || pg_catalog.chr(10)
+        || pg_catalog.chr(11) || pg_catalog.chr(12) || pg_catalog.chr(13) || ']+', ' ', 'g'), ' ');
+  IF norm IS NULL OR pg_catalog.length(norm) < 1 OR pg_catalog.length(norm) > 120 THEN
+    why := 'label_invalid';
   END IF;
 
   -- One registration per organization at a time, so two runs cannot pass the cap.
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('bob.topics'), pg_catalog.hashtext(p_org::text));
 
+  -- A known label or an active alias resolves; a retired one is refused.
+  IF why IS NULL THEN
   SELECT t.id, t.state INTO found_id, found_st
     FROM bob.topics t WHERE t.org_id = p_org AND t.label_norm = norm;
   IF found_id IS NOT NULL THEN
@@ -97,6 +106,7 @@ BEGIN
       why := 'alias_collision';
     END IF;
   END IF;
+  END IF;
 
   IF why IS NULL THEN
     SELECT c.proposed_cap INTO the_cap FROM bob.topic_config c WHERE c.org_id = p_org;
@@ -109,7 +119,7 @@ BEGIN
         why := 'cap_reached';
       ELSE
         INSERT INTO bob.topics (org_id, label, state, origin)
-        VALUES (p_org, p_label, 'proposed', 'drone')
+        VALUES (p_org, clean, 'proposed', 'drone')
         ON CONFLICT (org_id, label_norm) DO NOTHING
         RETURNING id INTO found_id;
         IF found_id IS NULL THEN
@@ -121,7 +131,7 @@ BEGIN
   END IF;
 
   INSERT INTO bob.topic_rejections AS r (org_id, label_norm, reason, cap)
-  VALUES (p_org, norm, why, CASE WHEN why = 'cap_reached' THEN the_cap END)
+  VALUES (p_org, pg_catalog.left(coalesce(norm, ''), 120), why, CASE WHEN why = 'cap_reached' THEN the_cap END)
   ON CONFLICT (org_id, label_norm, reason) DO UPDATE
      SET seen_count = r.seen_count + 1, last_seen_at = pg_catalog.now(), cap = EXCLUDED.cap;
   RETURN NULL;

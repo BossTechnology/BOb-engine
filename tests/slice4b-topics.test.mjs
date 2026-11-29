@@ -9,10 +9,14 @@
 // they wait for D55: the three projections, the read functions, the catalog's
 // sources, and guards G1 to G4, G17, G18 and G20's database half.
 //
-// Each guard was seen red first, in CI, against the chain without the Slice
-// 4b migrations. The discovery guards also carry a self-check: the sabotage
-// the spec names is planted inside a rolled-back transaction and the guard
-// must see it.
+// Seen red, honestly: the file was committed before the migrations
+// (396e844), but CI's schema job stopped at an earlier red step (the bob_app
+// grants guard), so these tests were NOT seen red one by one there. What was
+// seen red: the first run with the migrations (46320584700), 18 of 47, for
+// two defects of the build, not a planted one. The guards that discover (G6,
+// G9, G12, G13, P12's executors) and the label_invalid test carry their own
+// self-check instead: the breakage is planted inside a rolled-back
+// transaction and the guard must see it.
 //
 // Everything runs inside a transaction that rolls back, except G11, which
 // needs two sessions to commit and cleans up through the offboarding.
@@ -23,7 +27,34 @@ import { connect, connectAs, loadFixture, TENANT_A, TENANT_B, USER_A } from './h
 import { foldLabel, FOLD_CASES, termsToWrite } from '../feeder/terms.mjs'
 
 const WHATSAPP_A = 'aaaaaaaa-2222-4000-8000-000000000001'
-const RUNNING = ['anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro']
+// The floor under the role discovery: these must be among the roles found.
+const RUNNING_FLOOR = ['anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro']
+
+// Every role that is not a superuser, not a pg_ built-in, not the owner of
+// `obj` and not a member of that owner: whoever could hold a grant that
+// matters. Discovered (PLAN §1), with the floor asserted so an empty
+// discovery fails.
+async function otherRoles(ownerSql, params) {
+  const rows = await owner(`
+    SELECT r.rolname::text AS name FROM pg_roles r
+     WHERE NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%'
+       AND r.oid <> (${ownerSql}) AND NOT pg_has_role(r.oid, (${ownerSql}), 'USAGE')
+     ORDER BY 1`, params)
+  const names = rows.map((r) => r.name)
+  assert.deepEqual(RUNNING_FLOOR.filter((n) => !names.includes(n)), [], 'the role discovery is broken')
+  return names
+}
+
+// Who among those roles executes a function, by signature.
+async function executors(signature) {
+  const roles = await otherRoles('SELECT proowner FROM pg_proc WHERE oid = $1::regprocedure', [signature])
+  const out = []
+  for (const r of roles) {
+    const [{ x }] = await owner(`SELECT has_function_privilege($1, $2::regprocedure, 'EXECUTE') AS x`, [r, signature])
+    if (x) out.push(r)
+  }
+  return out
+}
 
 let db
 
@@ -376,14 +407,44 @@ describe('§6 · the cap and the rejection row', () => {
     })
   })
 
-  test('a label that is empty or too long is a feeder error, not a rejection', async () => {
+  // M1 of the review of 7ce2c95: one bad drone label must not abort the
+  // tenant's batch, nor every rebuild after it. The length is measured after
+  // the fold.
+  async function labelInvalidFindings() {
+    const out = []
+    await cap(5)
+    for (const l of ['   ', 'x'.repeat(121), null]) {
+      const r = await as('bob_feeder', 'SELECT bob.topic_register_proposed($1, $2) AS id', [TENANT_A, l])
+      if (r.error) out.push(`${JSON.stringify(l)} raised ${r.error.code}`)
+      else if (r.rows[0].id !== null) out.push(`${JSON.stringify(l)} got an id`)
+    }
+    const rows = (await rejections()).filter((r) => r.reason === 'label_invalid')
+    if (rows.length !== 2) out.push(`${rows.length} label_invalid rows, not 2 (empty and too long)`)
+    // 121 characters that fold to 3 are a valid label, stored folded of spaces.
+    const spaced = 'a' + ' '.repeat(119) + 'b'
+    const r = await as('bob_feeder', 'SELECT bob.topic_register_proposed($1, $2) AS id', [TENANT_A, spaced])
+    if (r.error || !r.rows[0].id) out.push(`a label of 121 that folds to 3 was refused: ${r.error?.code ?? 'NULL'}`)
+    else {
+      const [t] = await owner('SELECT label FROM bob.topics WHERE id = $1', [r.rows[0].id])
+      if (t.label !== 'a b') out.push(`stored as ${JSON.stringify(t.label)}`)
+    }
+    return out
+  }
+
+  test('M1 · an empty or too long label is a label_invalid row, never an error; length after the fold', async () => {
+    await inTx(async () => assert.deepEqual(await labelInvalidFindings(), []))
+    // Planted: the version that raised 22023, as 7ce2c95 did.
     await inTx(async () => {
-      await cap(5)
-      for (const l of ['   ', 'x'.repeat(121), null]) {
-        const r = await as('bob_feeder', 'SELECT bob.topic_register_proposed($1, $2)', [TENANT_A, l])
-        assert.equal(r.error?.code, '22023', `${JSON.stringify(l)}: ${r.error?.message ?? 'accepted'}`)
-      }
-      assert.deepEqual(await rejections(), [])
+      await db.query(`CREATE OR REPLACE FUNCTION bob.topic_register_proposed(p_org uuid, p_label text)
+        RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+        BEGIN
+          IF pg_catalog.length(bob.topic_label_norm(p_label)) BETWEEN 1 AND 120
+             AND pg_catalog.length(p_label) <= 120 THEN RETURN NULL; END IF;
+          RAISE EXCEPTION 'a label is 1 to 120 characters' USING ERRCODE = 'invalid_parameter_value';
+        END $$`)
+      const found = await labelInvalidFindings()
+      assert.ok(found.some((f) => /raised 22023/.test(f)), `the planted error was not seen: ${found}`)
+      assert.ok(found.some((f) => /121 that folds to 3/.test(f)), `the raw length was not seen: ${found}`)
     })
   })
 
@@ -436,18 +497,13 @@ describe('§9 · permissions', () => {
   })
 
   test('G12 · only bob_feeder executes it, among every role that is not its owner (discovered)', async () => {
-    const rows = await owner(`
-      SELECT coalesce(array_agg(r.rolname::text ORDER BY r.rolname)
-               FILTER (WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')), '{}'::text[]) AS who,
-             count(r.oid)::int AS roles
-        FROM pg_proc p
-        LEFT JOIN pg_roles r ON NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%' AND r.oid <> p.proowner
-                            AND NOT pg_has_role(r.oid, p.proowner, 'USAGE')
-       WHERE p.oid = 'bob.topic_register_proposed(uuid,text)'::regprocedure
-       GROUP BY p.oid`)
-    assert.ok(rows[0].roles >= 6, `too few roles discovered: ${rows[0].roles}`)
-    assert.deepEqual(rows[0].who, ['bob_feeder'])
-    assert.equal((await owner(`SELECT has_function_privilege('public', 'bob.topic_register_proposed(uuid,text)', 'EXECUTE') AS x`))[0].x, false)
+    const sig = 'bob.topic_register_proposed(uuid,text)'
+    assert.deepEqual(await executors(sig), ['bob_feeder'])
+    assert.equal((await owner(`SELECT has_function_privilege('public', $1::regprocedure, 'EXECUTE') AS x`, [sig]))[0].x, false)
+    await inTx(async () => {
+      await db.query(`GRANT EXECUTE ON FUNCTION ${sig} TO bob_app`)
+      assert.deepEqual(await executors(sig), ['bob_app', 'bob_feeder'], 'the guard does not see a planted EXECUTE')
+    })
   })
 
   test('P2 a · the registry adds one definer and no other: every other function on these tables runs as its caller', async () => {
@@ -469,7 +525,7 @@ describe('§9 · permissions', () => {
     const find = async () => {
       const out = []
       for (const t of await topicTables()) {
-        for (const r of RUNNING) {
+        for (const r of await otherRoles('SELECT relowner FROM pg_class WHERE oid = $1::regclass', [t])) {
           const [{ d, x }] = await owner(`SELECT has_table_privilege($1, $2::regclass, 'DELETE') AS d,
             has_table_privilege($1, $2::regclass, 'TRUNCATE') AS x`, [r, t])
           if (d || x) out.push(`${r} ${t}${d ? ' DELETE' : ''}${x ? ' TRUNCATE' : ''}`)
@@ -580,19 +636,16 @@ describe('P11 · the term minimum: one place, 5 (Henry, 29 Nov)', () => {
 
 describe('P12 · retention and offboarding, as the owner', () => {
   test('the prune and the offboarding run as their owner only: no other role executes them', async () => {
-    const rows = await owner(`
-      SELECT 'bob.' || p.proname AS fn, p.prosecdef,
-             coalesce(array_agg(r.rolname::text) FILTER (WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')), '{}') AS who
-        FROM pg_proc p
-        LEFT JOIN pg_roles r ON NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%' AND r.oid <> p.proowner
-                            AND NOT pg_has_role(r.oid, p.proowner, 'USAGE')
-       WHERE p.oid IN ('bob.topic_rejections_prune()'::regprocedure, 'bob.topic_registry_offboard(uuid)'::regprocedure)
-       GROUP BY p.oid, p.prosecdef ORDER BY 1`)
-    assert.equal(rows.length, 2)
-    assert.deepEqual(rows.map((r) => [r.fn, r.prosecdef, r.who]), [
-      ['bob.topic_registry_offboard', false, []],
-      ['bob.topic_rejections_prune', false, []],
-    ])
+    const sigs = ['bob.topic_rejections_prune()', 'bob.topic_registry_offboard(uuid)']
+    for (const sig of sigs) {
+      const [{ d }] = await owner('SELECT prosecdef AS d FROM pg_proc WHERE oid = $1::regprocedure', [sig])
+      assert.equal(d, false, `${sig} is a definer`)
+      assert.deepEqual(await executors(sig), [], sig)
+    }
+    await inTx(async () => {
+      await db.query(`GRANT EXECUTE ON FUNCTION ${sigs[1]} TO bob_app`)
+      assert.deepEqual(await executors(sigs[1]), ['bob_app'], 'the guard does not see a planted EXECUTE')
+    })
   })
 
   test('the prune removes rejections last seen more than 13 months ago, and nothing else', async () => {

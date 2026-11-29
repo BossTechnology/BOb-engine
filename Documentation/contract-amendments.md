@@ -5398,8 +5398,7 @@ database half wait with them.
 - **`cap` on a rejection** is recorded only for `cap_reached`; NULL for the
   other three reasons.
 - **The function holds the feeder to its claim** (F-22): another organization
-  than the claim's, or no claim, raises 42501. An empty label or one over 120
-  characters raises 22023: a feeder mistake, not a rejection.
+  than the claim's, or no claim, raises 42501. That is its only error.
 - **Term discards** are counted by distinct folded term, with two reasons the
   spec does not list: `term_empty` and `min_count_not_declared`.
 - **The alias lock.** The two triggers and the function take the same advisory
@@ -5418,3 +5417,39 @@ by one.** A temporary commit that ran them first was not made: the edit of
 `.github/workflows/ci.yml` it needed was refused in that session, and it was
 left to Henry. The discovery guards (G6, G9, G13) carry a self-check that plants
 the spec's sabotage in a rolled-back transaction and must see it.
+
+### Review of 7ce2c95, applied
+
+No finding Critical or High. Applied in one commit, test first; each new test
+carries the breakage planted in a rolled-back transaction and must see it.
+
+- **M1 · a bad label is a row, never an error.** An empty label, or one over 120
+  characters once folded, was 22023, which aborts the tenant's batch and every
+  rebuild after it. Now it is a rejection row with a fifth reason,
+  `label_invalid` (its `label_norm` cut to 120), and the function returns NULL.
+  The length is measured after the fold, and a proposed label is stored with its
+  whitespace collapsed, so a label of 121 characters that folds to 3 is valid.
+  Planted: the version that raised.
+- **M2 · guards that could pass while broken.** The test header now says which
+  tests were seen red and which were not (above). The executors of
+  `topic_register_proposed`, the prune and the offboarding are read over
+  discovered roles, with a floor of the six, and a planted GRANT EXECUTE to
+  `bob_app` must be seen. G6 discovers its roles the same way (every role not a
+  superuser, not `pg_*`, not the owner nor a member of it) instead of a fixed
+  list.
+- **M3 · known gap: the 13-month retention of `topic_rejections` is not
+  enforced.** `bob.topic_rejections_prune()` exists and is tested, and nothing
+  calls it. There is no scheduled path in this repository that can call it
+  safely: the ghost reconciliation (`reconciliation/ghosts.mjs`) is driven by
+  the application's timer, which is not here (P5 §4), and runs as `bob_app`,
+  while the prune runs as the owner only. Follow-up: when the P5 timer exists,
+  it runs the prune as the owner (or a later decision gives it a named path),
+  with a test that the timer calls it; until then rejection rows accumulate,
+  one per label and reason.
+- **Low · the suite with `bob_migrador` as owner.** Not added. The only job
+  with that layout is «Chain applies as bob_migrador (O-3)», and running this
+  file there needs a step in `.github/workflows/ci.yml`, which this change does
+  not touch. The O-3 job already checks what matters about the definer on that
+  layout (owner, search_path, 0 V15 findings). For Henry: one step running
+  `tests/slice4b-topics.test.mjs` in that job, connecting as `supabase_admin`
+  like the R6 step.
