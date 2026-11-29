@@ -452,10 +452,10 @@ describe('§9 · permissions', () => {
 
   test('P2 a · the registry adds one definer and no other: every other function on these tables runs as its caller', async () => {
     const rows = await owner(`
-      SELECT p.oid::regprocedure::text AS fn FROM pg_proc p
+      SELECT 'bob.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS fn FROM pg_proc p
        WHERE p.pronamespace = 'bob'::regnamespace AND p.prosecdef AND p.proname LIKE 'topic%'
        ORDER BY 1`)
-    assert.deepEqual(rows.map((r) => r.fn), ['bob.topic_register_proposed(uuid,text)'])
+    assert.deepEqual(rows.map((r) => r.fn), ['bob.topic_register_proposed(p_org uuid, p_label text)'])
     // Triggers on the topic tables, whatever their function is called.
     const trig = await owner(`
       SELECT t.tgrelid::regclass::text || ' ' || p.proname AS t FROM pg_trigger t
@@ -494,10 +494,11 @@ describe('§9 · permissions', () => {
         if (any) out.push(`bob_ai_ro on ${t}`)
       }
       const views = await owner(`
-        SELECT DISTINCT v.relname || ' ' || d.refobjid::regclass::text AS x
+        SELECT DISTINCT v.relname || ' bob.' || r.relname AS x
           FROM pg_rewrite w JOIN pg_class v ON v.oid = w.ev_class
           JOIN pg_depend d ON d.objid = w.oid AND d.classid = 'pg_rewrite'::regclass
                           AND d.refclassid = 'pg_class'::regclass
+          JOIN pg_class r ON r.oid = d.refobjid
          WHERE v.relname LIKE 'v\\_ai\\_%' AND d.refobjid = ANY($1::regclass[])`, [tables])
       out.push(...views.map((v) => v.x))
       const [{ x }] = await owner(`SELECT has_function_privilege('bob_ai_ro', 'bob.topic_register_proposed(uuid,text)', 'EXECUTE') AS x`)
@@ -513,20 +514,21 @@ describe('§9 · permissions', () => {
 
   test('G9 · no function in bob catches foreign_key_violation to carry on (bodies in pg_proc)', async () => {
     const find = () => owner(`
-      SELECT p.oid::regprocedure::text AS fn FROM pg_proc p
+      SELECT 'bob.' || p.proname AS fn FROM pg_proc p
        WHERE p.pronamespace = 'bob'::regnamespace
          AND p.prosrc ~* '(foreign_key_violation|23503)' ORDER BY 1`)
     assert.deepEqual(await find(), [])
     await inTx(async () => {
       await db.query(`CREATE FUNCTION bob.g9_probe() RETURNS void LANGUAGE plpgsql AS $$
         BEGIN NULL; EXCEPTION WHEN foreign_key_violation THEN NULL; END $$`)
-      assert.deepEqual((await find()).map((r) => r.fn), ['bob.g9_probe()'])
+      assert.deepEqual((await find()).map((r) => r.fn), ['bob.g9_probe'])
     })
   })
 
   test('G14 (P3 b) · nothing but the registry and the projections can point at a topic, so no threshold admits one', async () => {
     const rows = await owner(`
-      SELECT c.conrelid::regclass::text AS t FROM pg_constraint c
+      SELECT format('%I.%I', n.nspname, r.relname) AS t FROM pg_constraint c
+        JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace
        WHERE c.contype = 'f' AND c.confrelid = 'bob.topics'::regclass ORDER BY 1`)
     const other = rows.map((r) => r.t).filter((t) => !/^bob\.(topic_|proj_)/.test(t))
     assert.deepEqual(other, [])
@@ -579,7 +581,7 @@ describe('P11 · the term minimum: one place, 5 (Henry, 29 Nov)', () => {
 describe('P12 · retention and offboarding, as the owner', () => {
   test('the prune and the offboarding run as their owner only: no other role executes them', async () => {
     const rows = await owner(`
-      SELECT p.oid::regprocedure::text AS fn, p.prosecdef,
+      SELECT 'bob.' || p.proname AS fn, p.prosecdef,
              coalesce(array_agg(r.rolname::text) FILTER (WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')), '{}') AS who
         FROM pg_proc p
         LEFT JOIN pg_roles r ON NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%' AND r.oid <> p.proowner
@@ -588,8 +590,8 @@ describe('P12 · retention and offboarding, as the owner', () => {
        GROUP BY p.oid, p.prosecdef ORDER BY 1`)
     assert.equal(rows.length, 2)
     assert.deepEqual(rows.map((r) => [r.fn, r.prosecdef, r.who]), [
-      ['bob.topic_registry_offboard(uuid)', false, []],
-      ['bob.topic_rejections_prune()', false, []],
+      ['bob.topic_registry_offboard', false, []],
+      ['bob.topic_rejections_prune', false, []],
     ])
   })
 
@@ -624,9 +626,10 @@ describe('P12 · retention and offboarding, as the owner', () => {
 
   test('organizations does not cascade into the registry', async () => {
     const rows = await owner(`
-      SELECT c.conrelid::regclass::text AS t, c.confdeltype FROM pg_constraint c
+      SELECT r.relname AS t, c.confdeltype FROM pg_constraint c
+        JOIN pg_class r ON r.oid = c.conrelid
        WHERE c.contype = 'f' AND c.confrelid = 'bob.organizations'::regclass
-         AND c.conrelid::regclass::text LIKE 'bob.topic%' ORDER BY 1`)
+         AND r.relnamespace = 'bob'::regnamespace AND r.relname LIKE 'topic%' ORDER BY 1`)
     assert.ok(rows.length >= 3, `found ${rows.length}`)
     assert.deepEqual(rows.filter((r) => r.confdeltype !== 'a').map((r) => r.t), [])
   })

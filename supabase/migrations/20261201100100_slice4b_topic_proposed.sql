@@ -60,8 +60,8 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
-  claim_org text := pg_catalog.coalesce(
-    pg_catalog.nullif(pg_catalog.current_setting('request.jwt.claims', true), ''), '{}')::jsonb ->> 'org_id';
+  claim_org text := coalesce(
+    nullif(pg_catalog.current_setting('request.jwt.claims', true), ''), '{}')::jsonb ->> 'org_id';
   norm      text;
   found_id  uuid;
   found_st  text;
