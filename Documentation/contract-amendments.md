@@ -2189,7 +2189,7 @@ covers it until F-27 closes by (b) or (c).
 Decided by Henry in the Slice 3 grill on 20 Nov (G1 to G15), from the thin
 Performance matrix (Bob-New PR #29) read over the reference feeder's output.
 The spec is `docs/slice-3-absent-not-zero.md`. **Nothing is built and the
-contract stays at 0.5.3.** The seven changes below are proposed for 0.6. They
+contract stays at 0.5.3** (superseded by Henry's decision of 29 Nov: 0.6 accepted). The seven changes below are proposed for 0.6. They
 go to Federico on Relevo task 6, and the draft note is prepared for Henry and
 is not posted. They are written into the contract when accepted, in the Slice 3
 implementation PR.
@@ -2398,7 +2398,7 @@ PR #27 merged on 20 Nov before its review was addressed. The review
 (PR #27, comment of 20 Nov) found two blocking contract gaps, four design gaps
 and one wording point. The two blocking gaps are corrected in the spec and
 here. The rest are questions R3 to R7 for Henry, in the spec's §11. Nothing is
-built, and the contract stays at 0.5.3.
+built, and the contract stays at 0.5.3 (superseded by Henry's decision of 29 Nov: 0.6 accepted).
 
 ### F-28, corrected · Metrics with a precondition get no zero
 
@@ -2580,7 +2580,7 @@ What was built:
   through the table.
 - Written into `docs/contracts/projection-contract.md` marked
   **[PROPOSED, F-41]**, with the replaced text struck through. The version
-  stays 0.5.3 until it is accepted. Sent to Federico on Relevo task 6 on
+  stays 0.5.3 until it is accepted (superseded by Henry's decision of 29 Nov: 0.6 accepted). Sent to Federico on Relevo task 6 on
   21 Nov, by Henry's order, with the question on the window CHECK; the turn
   is his. It went up twice by mistake (13:31 and 13:32, identical), and a
   short note there says to read the first.
@@ -3193,7 +3193,7 @@ image lab-02 does not have.
 ## Slice 3 · The absent-not-zero state, built
 
 Built from `docs/slice-3-absent-not-zero.md` with F-28 (corrected), F-29 to
-F-34, F-38 and F-39. **The contract stays at 0.5.3**: Federico has not
+F-34, F-38 and F-39. **The contract stays at 0.5.3** (superseded by Henry's decision of 29 Nov: 0.6 accepted): Federico has not
 accepted 0.6, so its text is not written into the contract here. It goes in
 when he accepts, and anything he changes comes back as a migration.
 
@@ -5018,7 +5018,7 @@ again with the old branch put back (sabotage 14 below).
 
 **0.6, aceptado por Henry (29 nov).** Cambia la versión a 0.6; lo que Federico cambie llega como migración.
 
-None of these is contract until Federico accepts it. They are written here so
+None of these is contract until Federico accepts it (superseded by Henry's decision of 29 Nov: 0.6 accepted). They are written here so
 the build and the text move together.
 
 1. **F-61 · the mechanical weight.** §6.2 says the blend is computed «from the
@@ -5350,7 +5350,8 @@ Slice 3: el contrato no se reabre, y un cambio suyo es una migración nueva.
 Fuera de 0.6, sin cambio:
 
 - **F-62** (la regla de las señales de RUM a un estado MECA) sigue siendo de
-  Federico. Si no la entrega a tiempo, entraría con la misma marca.
+  Federico. Decisión de Henry del 29 nov, retransmitida: «F-62 enters with the
+  same mark if Federico doesn't deliver it in time».
 - «Proposed for 0.6 · retention moves to P5» (Slice 5): no estaba en la lista de
   Henry y queda como estaba hasta que él diga otra cosa.
 - F-34 lleva la marca, pero su contenido es que cómo se resuelve una ref de AREP
