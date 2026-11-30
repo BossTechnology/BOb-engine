@@ -58,3 +58,33 @@ INSERT INTO actor_ref_history (org_id, ref, actor_id, identity_rung, valid_from)
    'aaaaaaaa-5555-4000-8000-000000000003', 'identified', '2026-01-01 00:00:00+00'),
   ('bbbbbbbb-0000-4000-8000-000000000002', 'm:b001',
    'bbbbbbbb-5555-4000-8000-000000000003', 'identified', '2026-01-01 00:00:00+00');
+
+-- D55-a: the sentimiento switch is off unless a row says on, with the
+-- reference of the customer's written acceptance, written under an admin's
+-- claim (the trigger records the claim's sub). In this world every channel
+-- that declares orga_conversation has it on, turned on by its organization's
+-- admin, both found from the declarations and bob.users, not listed. The
+-- reference is invented. tests/slice4-sentiment.test.mjs turns it off where it
+-- needs to. The claim is local and is cleared at the end.
+DO $$
+DECLARE o record;
+BEGIN
+  FOR o IN
+    SELECT k.org_id,
+           (SELECT u.id FROM users u WHERE u.org_id = k.org_id AND u.role = 'admin'
+             ORDER BY u.id LIMIT 1) AS admin
+      FROM channel_capabilities k
+     WHERE k.capability = 'orga_conversation'
+     GROUP BY k.org_id
+  LOOP
+    CONTINUE WHEN o.admin IS NULL;
+    PERFORM set_config('request.jwt.claims',
+      json_build_object('org_id', o.org_id, 'sub', o.admin, 'app_role', 'admin')::text, true);
+    INSERT INTO sentiment_switch (org_id, channel_id, switched_on, acceptance_ref)
+    SELECT k.org_id, k.channel_id, true, 'aceptacion-demo-0001'
+      FROM channel_capabilities k
+     WHERE k.capability = 'orga_conversation' AND k.org_id = o.org_id
+    ON CONFLICT (org_id, channel_id) DO NOTHING;
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', '', true);
+END $$;

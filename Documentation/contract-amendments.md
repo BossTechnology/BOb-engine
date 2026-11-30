@@ -5076,10 +5076,161 @@ restored; the run after the last restore is green, 30 of 30.
 
 - **D55:** the switch (D55-a), the auto-off counted as `classifier_down`
   (D55-b), the consumer (D55-c), what the provider returns (D55-d), the
-  reference feeder's writer (D55-e), tests 22 and 23. Spec §9.
+  reference feeder's writer (D55-e), tests 22 and 23. Spec §9. *Built on
+  29 Nov: see «Slice 4 · D55, built (29 Nov), and F-62» below.*
 - **Federico:** the rule from RUM signals to a MECA state (F-62); acceptance of
   the three 0.6 proposals above.
 - **bob-web:** the panel, the weight's screen, the reading of `blended`.
+
+## Slice 4 · D55, built (29 Nov), and F-62
+
+Henry signed D55 on Relevo task 14 (the text is the one he signed: chat always enters
+the box; the relay, with no salt, no `miembro.id` and no phone, sends
+best-effort redacted text to a provider the customer already contracts; what
+comes back is untrusted, passes Presidio, and returns in the closed form, the
+five states plus `abstained` and `classifier_down`, asynchronously; `fallo` is
+never added to `abstencion`; the `sentimiento` switch is turned on only with
+the customer's written acceptance and switches itself off, visibly the same
+day, while the bench has not been re-run for the model and version in use;
+the signature turns nothing on). His one reading on the build: **the automatic
+switch-off is counted as `classifier_down`**, the spec's D55-b recommendation.
+
+Built test first on `release/febor-v2` (`f105457`), branch `slice4-d55`. Two
+migrations in `resto`, pushed by `bob_migrador`, in `bob` only, no SECURITY
+DEFINER, no grant to anon or PUBLIC; the install chain and its
+`install-chain.sha256` are unchanged:
+
+| | Contents |
+|---|---|
+| `20261130100000_slice4_d55_sentiment_switch` | `bob.sentiment_switch`, per `(org_id, channel_id)`: `switched_on` (default false), `acceptance_ref` (8+ characters, required to switch on), `changed_by`, `changed_at`. RLS on `org_id`; writes by `bob_app` under an admin's claim only; `authenticated` reads on/off by column grant; no TRUNCATE; nobody else. A trigger checks the channel is the organization's and stamps who and when; its function is executed by nobody |
+| `20261130100100_slice4_d55_cell_state_switch` | `CREATE OR REPLACE` of `bob_cell_state`, same signature and columns: a metric requiring `orga_conversation` (ORGA, `abstained`, `classifier_down`, `label_missing`) on a channel that declares it and whose switch is not on is `not_configured`, reason `sentiment_switch_off`, after the capability reasons |
+
+### Readings the build took (Henry to confirm; none is contract)
+
+1. **D55-a takes the spec's «to change it» option, a row in the database.**
+   The recommended option (no database object; the feeder drops
+   `orga_conversation`) cannot give test 22's reason: a dropped capability reads
+   `capability_not_declared:orga_conversation`, the same as a voice channel, and
+   nothing tells the two apart. The reason needs the database to know.
+2. **Off by default.** No row, or `switched_on = false`, is off. The signature
+   turns nothing on, and the switch is turned on only with the written
+   acceptance, so the build cannot assume one. On a box this changes what an
+   existing channel declaring `orga_conversation` shows: its ORGA cell and its
+   three label failures go from what they were to `not_configured`,
+   `sentiment_switch_off`, until someone records the acceptance. The fixtures
+   and the lab demo seed turn it on, from the declarations, with an invented
+   reference.
+3. **Per channel, not per source kind.** The signature says «por fuente»; the
+   spec says a per-channel row. A channel carries one source, so per channel
+   is at least as fine. Febor and `ycloud` are the scope by the signature, not
+   by a constraint.
+4. **The auto-off is not the switch.** Turning ORGA `not_configured` would hide
+   the failure counts (test 11) and make the auto-off silent. It is an
+   operations failure: the relay keeps the turns and reports them
+   `classifier_down`, the cell stays observed, the identity of §5 holds, and a
+   Slice 5 threshold on `classifier_down` breaches the same day (test 23). The
+   switch a person turns off is not a failure and does not breach.
+5. **What stays outside the database:** the bench (2 % lateral error, 70 %
+   accuracy, on redacted text), the model and version in use, the role address
+   for the provider's notices, the relay, Presidio, the term matcher on its
+   `internal: true` network. The relay has no role in `bob` (D55-e: a second
+   producer through the feeder, unchanged).
+6. **Who writes the switch:** `bob_app`, under its organization's claim with
+   `app_role = 'admin'` (review of #84, M2). The database checks that an
+   acceptance reference exists, not that the document is real.
+7. **A switch row naming another organization's channel** is refused by the
+   trigger (review of #84, Low 5), and the cell also reads the switch with the
+   channel's own organization. No constraint was added to `bob.channels`, so
+   as not to collide with Slice 4b.
+8. **Known limit, unchanged (§13 reading 5).** A bucket whose every turn failed
+   and that has no sentiment row reads `not_observed`, `no_liveness`, beside
+   non-NULL failure counts. Test 23 writes the observed zero the producer
+   should write in that case; whether the reference feeder writes it is still
+   the feeder's rule, not built here.
+
+### Tests, seen failing first
+
+`tests/slice4-sentiment.test.mjs`, «D55 · the sentimiento switch»: 22, 22b to
+22e, 23. Pushed before the migrations (commit `test(slice4): D55 tests 22 and
+23…`): CI's «Contracts, schema and naming» ran 36, **6 red** (the six above),
+30 green. Then green with the two migrations. 22e is a guard that discovers
+every function whose definition writes `sentiment_switch_off` and finds
+`bob_cell_state` alone (spec D55-a: one constant).
+
+### Review of #84 at `bd176f4` (29 Nov)
+
+Nothing Critical or High. Fixed test first in the two `20261130…` migrations;
+each new test was seen red once on `bd176f4` with the breakage planted (draft
+PR #86, closed unmerged), then green here.
+
+- **M2 · who may turn it on.** Writes to `bob.sentiment_switch` need the
+  claim's `app_role = 'admin'` (the claim the access-token hook copies from
+  `bob.users.role`), beside `org_id`: a viewer's claim, or one with no
+  `app_role`, writes nothing. The trigger stamps `changed_by` (the claim's
+  `sub`) and `changed_at`; on needs a `changed_by` (CHECK), and
+  `acceptance_ref` is at least 8 characters once trimmed. Tests 22c, 22d.
+  bob-web therefore has to carry the signed-in admin's `sub` and `app_role` in
+  the claim it writes under. Turning off by DELETE records no one; by UPDATE it
+  does.
+- **Low 5 · probing another organization's channel ids.** A trigger checks
+  that `(org_id, channel_id)` is a channel of that organization before the
+  foreign key runs, and refuses a missing channel and another organization's
+  with the same SQLSTATE and words, the owner included. No constraint is
+  added to `bob.channels` (Slice 4b, #85, merges after this). Test 22f.
+- **Low 6 · who reads the acceptance reference.** `authenticated` holds
+  column grants on `org_id`, `channel_id`, `switched_on` and `changed_at` only,
+  which `bob_cell_state` needs; `acceptance_ref` and `changed_by` are
+  `bob_app`'s. The tenancy suite's «unreadable by the API» discovery now reads
+  `has_any_column_privilege`, so a column grant counts as a read. Test 22g.
+- **M4 · F-62b proved little.** It now says what it is: the reference feeder
+  has **no RUM or MECA input path** (`kindOf` maps no such event,
+  `proj_sentiment` rows are `orga` by construction, nothing builds
+  `proj_rum_signals`), and the test pins that absence, red the day a path is
+  added. F-62a now also covers the actor cells, the threshold status and
+  BObee's view.
+- **M1 · the switch does not stop text going to the provider** —
+  *pendiente de confirmación de Henry.* Today the row only hides labels: the
+  relay that sends text does not exist in this repository and reads nothing
+  in `bob`. **The future relay MUST read `bob.sentiment_switch` and send
+  nothing for a channel that is off**, so the switch has one owner and the
+  database and the relay cannot disagree. How it reads it (a view for a role
+  of its own, or through the feeder) is P5's to decide, with D55-e.
+
+### F-62 · propuesto, aceptado por Henry (29 nov)
+
+Version A of the text Henry was given, accepted on 29 Nov («Avanza lo que más
+podamos de esta forma»). Henry can still change it before he gives the merge OK.
+
+> **F-62 · propuesto, aceptado por Henry (29 nov).** Mientras Federico no
+> entregue la regla que lleva las señales de `proj_rum_signals` a un estado de
+> sentimiento, ninguna función de la base ni del alimentador deriva un estado
+> MECA. El alimentador no escribe filas `source = 'meca'` ni
+> `proj_rum_signals`; MECA se pinta `not_observed` donde `meca_rum` está
+> declarada y el bucket está sellado, `pending` donde no hay rezago declarado,
+> y `not_configured` donde no se declara `meca_rum`, nunca cero. La mezcla
+> ORGA/MECA queda sin cifra (`blend_source_absent:meca`) y no se renormaliza.
+> Cuando Federico entregue la regla, entra como migración y reemplaza este
+> texto.
+
+The code already behaved so (F-60, spec §7), so nothing was built for it. Two
+tests pin it, «F-62 · MECA derives no state from RUM»: F-62a (RUM rows alone,
+on a sealed `meca_rum` channel, one with no lag and one without `meca_rum`:
+the three states above, no count, no share and no 0 in the panel, the cells,
+the blend and the rollup) and F-62b (the reference feeder, over both event
+fixtures and RUM-like and MECA-like events on the website, writes no
+non-ORGA sentiment row and no `proj_rum_signals`). Pushed alone on the code
+before the D55 migrations, where they pass, as a description of behaviour
+that exists should. Proposed for 0.6, to Federico; not accepted by him.
+
+### What is left
+
+- **Henry:** confirm readings 1 to 8; sign the new fingerprint before a box
+  installs the two migrations; F-62 can still change before the merge OK.
+- **Febor:** the written acceptance (Diana's mail of 19 Nov, unanswered on
+  28 Nov). Until it arrives, nothing is switched on.
+- **The relay, the bench, the consumer (D55-c), D55-d:** outside this
+  repository or outside Slice 4, as the spec says.
+- **Federico:** the MECA rule (F-62); acceptance of the 0.6 proposals.
 
 ## Task 3.7 · The vecinos adapter (28 Nov)
 
