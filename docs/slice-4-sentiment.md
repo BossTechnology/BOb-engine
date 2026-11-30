@@ -552,7 +552,7 @@ Henry signed D55 on Relevo task 14; the automatic switch-off is counted as
 
 | | Contents |
 |---|---|
-| `20261130100000_slice4_d55_sentiment_switch` | `bob.sentiment_switch (org_id, channel_id, switched_on, acceptance_ref, updated_at)`: off by default, on only with an acceptance reference (CHECK). RLS on `org_id`; `bob_app` SELECT, INSERT, UPDATE, DELETE; `authenticated` SELECT |
+| `20261130100000_slice4_d55_sentiment_switch` | `bob.sentiment_switch (org_id, channel_id, switched_on, acceptance_ref, changed_by, changed_at)`: off by default; on only under an admin's claim, with an acceptance reference of 8+ characters and a recorded `sub`. The channel must be the organization's. RLS on `org_id`; `authenticated` reads on/off only |
 | `20261130100100_slice4_d55_cell_state_switch` | `bob_cell_state` replaced: ORGA and its three label failures, on a channel that declares `orga_conversation` and whose switch is not on, are `not_configured`, `sentiment_switch_off` |
 
 - **D55-a takes the «to change it» option.** The recommended one could not
@@ -562,6 +562,9 @@ Henry signed D55 on Relevo task 14; the automatic switch-off is counted as
   `classifier_down` on a cell that stays observed, and a Slice 5 threshold on
   `classifier_down` breaches the same day (test 23). The bench, the model in
   use and the role address stay with the relay.
+- **M1, pendiente de confirmación de Henry:** the row hides labels and does
+  not stop text reaching the provider. The future relay MUST read
+  `bob.sentiment_switch` and send nothing for a channel that is off.
 - **D55-c, D55-d, D55-e** unchanged: no consumer is named, what the provider
   returns besides the label is not Slice 4, the relay is a second producer
   through the feeder.

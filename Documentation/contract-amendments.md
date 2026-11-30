@@ -5102,7 +5102,7 @@ DEFINER, no grant to anon or PUBLIC; the install chain and its
 
 | | Contents |
 |---|---|
-| `20261130100000_slice4_d55_sentiment_switch` | `bob.sentiment_switch`, per `(org_id, channel_id)`: `switched_on` (default false), `acceptance_ref`, required to switch on (CHECK). RLS on `org_id`; `bob_app` SELECT, INSERT, UPDATE, DELETE (a deleted row is the default, off); `authenticated` SELECT; no TRUNCATE; nobody else. A trigger stamps `updated_at`; its function is executed by nobody |
+| `20261130100000_slice4_d55_sentiment_switch` | `bob.sentiment_switch`, per `(org_id, channel_id)`: `switched_on` (default false), `acceptance_ref` (8+ characters, required to switch on), `changed_by`, `changed_at`. RLS on `org_id`; writes by `bob_app` under an admin's claim only; `authenticated` reads on/off by column grant; no TRUNCATE; nobody else. A trigger checks the channel is the organization's and stamps who and when; its function is executed by nobody |
 | `20261130100100_slice4_d55_cell_state_switch` | `CREATE OR REPLACE` of `bob_cell_state`, same signature and columns: a metric requiring `orga_conversation` (ORGA, `abstained`, `classifier_down`, `label_missing`) on a channel that declares it and whose switch is not on is `not_configured`, reason `sentiment_switch_off`, after the capability reasons |
 
 ### Readings the build took (Henry to confirm; none is contract)
@@ -5135,13 +5135,13 @@ DEFINER, no grant to anon or PUBLIC; the install chain and its
    for the provider's notices, the relay, Presidio, the term matcher on its
    `internal: true` network. The relay has no role in `bob` (D55-e: a second
    producer through the feeder, unchanged).
-6. **Who writes the switch:** `bob_app`, under its organization's claim, as for
-   the capabilities. The database checks that an acceptance reference exists,
-   not that the document is real.
-7. **A switch row naming another organization's channel** is accepted by the
-   table (the foreign keys are on `id`, as everywhere in `bob`) and ignored by
-   the cell: the switch is read with the channel's own organization (22d). No
-   constraint was added to `bob.channels`, so as not to collide with Slice 4b.
+6. **Who writes the switch:** `bob_app`, under its organization's claim with
+   `app_role = 'admin'` (review of #84, M2). The database checks that an
+   acceptance reference exists, not that the document is real.
+7. **A switch row naming another organization's channel** is refused by the
+   trigger (review of #84, Low 5), and the cell also reads the switch with the
+   channel's own organization. No constraint was added to `bob.channels`, so
+   as not to collide with Slice 4b.
 8. **Known limit, unchanged (§13 reading 5).** A bucket whose every turn failed
    and that has no sentiment row reads `not_observed`, `no_liveness`, beside
    non-NULL failure counts. Test 23 writes the observed zero the producer
@@ -5156,6 +5156,45 @@ DEFINER, no grant to anon or PUBLIC; the install chain and its
 30 green. Then green with the two migrations. 22e is a guard that discovers
 every function whose definition writes `sentiment_switch_off` and finds
 `bob_cell_state` alone (spec D55-a: one constant).
+
+### Review of #84 at `bd176f4` (29 Nov)
+
+Nothing Critical or High. Fixed test first in the two `20261130…` migrations;
+each new test was seen red once on `bd176f4` with the breakage planted (draft
+PR #86, closed unmerged), then green here.
+
+- **M2 · who may turn it on.** Writes to `bob.sentiment_switch` need the
+  claim's `app_role = 'admin'` (the claim the access-token hook copies from
+  `bob.users.role`), beside `org_id`: a viewer's claim, or one with no
+  `app_role`, writes nothing. The trigger stamps `changed_by` (the claim's
+  `sub`) and `changed_at`; on needs a `changed_by` (CHECK), and
+  `acceptance_ref` is at least 8 characters once trimmed. Tests 22c, 22d.
+  bob-web therefore has to carry the signed-in admin's `sub` and `app_role` in
+  the claim it writes under. Turning off by DELETE records no one; by UPDATE it
+  does.
+- **Low 5 · probing another organization's channel ids.** A trigger checks
+  that `(org_id, channel_id)` is a channel of that organization before the
+  foreign key runs, and refuses a missing channel and another organization's
+  with the same SQLSTATE and words, the owner included. No constraint is
+  added to `bob.channels` (Slice 4b, #85, merges after this). Test 22f.
+- **Low 6 · who reads the acceptance reference.** `authenticated` holds
+  column grants on `org_id`, `channel_id`, `switched_on` and `changed_at` only,
+  which `bob_cell_state` needs; `acceptance_ref` and `changed_by` are
+  `bob_app`'s. The tenancy suite's «unreadable by the API» discovery now reads
+  `has_any_column_privilege`, so a column grant counts as a read. Test 22g.
+- **M4 · F-62b proved little.** It now says what it is: the reference feeder
+  has **no RUM or MECA input path** (`kindOf` maps no such event,
+  `proj_sentiment` rows are `orga` by construction, nothing builds
+  `proj_rum_signals`), and the test pins that absence, red the day a path is
+  added. F-62a now also covers the actor cells, the threshold status and
+  BObee's view.
+- **M1 · the switch does not stop text going to the provider** —
+  *pendiente de confirmación de Henry.* Today the row only hides labels: the
+  relay that sends text does not exist in this repository and reads nothing
+  in `bob`. **The future relay MUST read `bob.sentiment_switch` and send
+  nothing for a channel that is off**, so the switch has one owner and the
+  database and the relay cannot disagree. How it reads it (a view for a role
+  of its own, or through the feeder) is P5's to decide, with D55-e.
 
 ### F-62 · propuesto, aceptado por Henry (29 nov)
 
