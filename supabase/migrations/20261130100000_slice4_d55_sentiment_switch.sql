@@ -118,7 +118,12 @@ BEGIN
     RAISE EXCEPTION 'sentiment_switch: the channel is not a channel of this organization'
       USING ERRCODE = '23503';
   END IF;
-  NEW.changed_by := nullif(auth.jwt() ->> 'sub', '')::uuid;
+  -- The claim as auth.jwt() reads it, without calling it: a function body is
+  -- resolved as the caller, and bob_app holds no USAGE on schema auth (a
+  -- policy's auth.jwt() is bound when the policy is created, so it needs none).
+  NEW.changed_by := nullif(
+    coalesce(nullif(current_setting('request.jwt.claim', true), ''),
+             current_setting('request.jwt.claims', true))::jsonb ->> 'sub', '')::uuid;
   NEW.changed_at := now();
   RETURN NEW;
 END $$;
