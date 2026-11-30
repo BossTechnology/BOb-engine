@@ -1,7 +1,9 @@
 # BOb v1 · Slice 4 · Sentiment — spec, the part that does not wait for D55
 
-**Status: BUILT, the part on the near side of the line (28 Nov). D55 is not
-signed and nothing on its side is built.** Henry decided on 28 Nov to build what
+**Status: BUILT, the part on the near side of the line (28 Nov), and D55-a
+and D55-b with tests 22 and 23 (29 Nov, §14). Henry signed D55 on Relevo task 14 and
+read the automatic switch-off as `classifier_down`. F-62 version A is
+«propuesto, aceptado por Henry (29 nov)».** Until 29 Nov D55 was not signed. Henry decided on 28 Nov to build what
 does not depend on D55 («Lanza la parte del Slice 4 sin D55»); under D55-c,
 building without a named consumer is a priority call, and it is his. Built test
 first: three migrations, `20261128110000` to `20261128110200`, and
@@ -341,7 +343,8 @@ VPS for all AI work», Relevo task 14). Federico ruled its shape on 13 to
 23 Nov. It is not signed: Henry has not signed it and Federico asked on 23 Nov
 that it be built when it reaches the front of the queue. This section writes
 what Slice 4 would do under the recommended reading and what it would take to
-change it. **Nothing here is built.**
+change it. *Written before the signature. What was built on 29 Nov, and where
+it departs from the recommendations below, is in §14.*
 
 **What is ruled in the thread and carried as given** (not decided by this spec):
 chat always enters the box; the relay sends redacted text to a provider the
@@ -538,3 +541,35 @@ screen. MECA is absent by construction: the feeder writes no `meca` rows.
 
 **Tests and sabotages** are in `Documentation/contract-amendments.md`, «Slice 4 ·
 Sentiment, built».
+
+---
+
+## 14 · Built under D55 (29 Nov)
+
+Henry signed D55 on Relevo task 14; the automatic switch-off is counted as
+`classifier_down` (D55-b). Built test first, two migrations in `resto`
+(`bob_migrador`), in `bob`, no SECURITY DEFINER, the install chain unchanged:
+
+| | Contents |
+|---|---|
+| `20261130100000_slice4_d55_sentiment_switch` | `bob.sentiment_switch (org_id, channel_id, switched_on, acceptance_ref, changed_by, changed_at)`: off by default; on only under an admin's claim, with an acceptance reference of 8+ characters and a recorded `sub`. The channel must be the organization's. RLS on `org_id`; `authenticated` reads on/off only |
+| `20261130100100_slice4_d55_cell_state_switch` | `bob_cell_state` replaced: ORGA and its three label failures, on a channel that declares `orga_conversation` and whose switch is not on, are `not_configured`, `sentiment_switch_off` |
+
+- **D55-a takes the «to change it» option.** The recommended one could not
+  give the reason test 22 names: a dropped `orga_conversation` reads the same
+  as a voice channel. Off is the default: the signature turns nothing on.
+- **D55-b as recommended.** The auto-off is not the switch: its turns are
+  `classifier_down` on a cell that stays observed, and a Slice 5 threshold on
+  `classifier_down` breaches the same day (test 23). The bench, the model in
+  use and the role address stay with the relay.
+- **M1, pendiente de confirmación de Henry:** the row hides labels and does
+  not stop text reaching the provider. The future relay MUST read
+  `bob.sentiment_switch` and send nothing for a channel that is off.
+- **D55-c, D55-d, D55-e** unchanged: no consumer is named, what the provider
+  returns besides the label is not Slice 4, the relay is a second producer
+  through the feeder.
+- **F-62, version A**, accepted by Henry on 29 Nov: no MECA state from RUM,
+  never a zero. The code already did this; F-62a and F-62b pin it.
+
+Readings for Henry and the tests are in `Documentation/contract-amendments.md`,
+«Slice 4 · D55, built (29 Nov), and F-62».

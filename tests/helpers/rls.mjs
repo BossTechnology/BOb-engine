@@ -443,12 +443,14 @@ export async function stagingGrantFindings(client) {
 // Tenant tables `authenticated` cannot read at all. They cannot leak to it, so
 // the leak checks that read as `authenticated` leave them out; the tenancy
 // suite asserts this set is the staging tables and nothing else, so the
-// exclusion cannot hide a table that lost its grant by accident.
+// exclusion cannot hide a table that lost its grant by accident. A column
+// grant is a read: bob.sentiment_switch shows authenticated its on/off and not
+// its acceptance reference (review of #84, Low 6), and count(*) still runs.
 export async function tenantTablesUnreadableByApi(client) {
   const out = []
   for (const t of [...await tenantTables(client), ...await tenantRootTables(client)]) {
     const { rows: [r] } = await client.query(
-      "SELECT has_table_privilege('authenticated', $1::regclass, 'SELECT') AS ok", [t.qualified])
+      "SELECT has_any_column_privilege('authenticated', $1::regclass, 'SELECT') AS ok", [t.qualified])
     if (!r.ok) out.push(t)
   }
   return out
