@@ -572,12 +572,17 @@ describe('§9 · permissions', () => {
     const find = () => owner(`
       SELECT 'bob.' || p.proname AS fn FROM pg_proc p
        WHERE p.pronamespace = 'bob'::regnamespace
-         AND p.prosrc ~* '(foreign_key_violation|23503)' ORDER BY 1`)
+         AND p.prosrc ~* '\\mWHEN\\s+(\\w+\\s+OR\\s+|SQLSTATE\\s+''\\w+''\\s+OR\\s+)*(foreign_key_violation|SQLSTATE\\s+''23503'')' ORDER BY 1`)
     assert.deepEqual(await find(), [])
     await inTx(async () => {
       await db.query(`CREATE FUNCTION bob.g9_probe() RETURNS void LANGUAGE plpgsql AS $$
         BEGIN NULL; EXCEPTION WHEN foreign_key_violation THEN NULL; END $$`)
-      assert.deepEqual((await find()).map((r) => r.fn), ['bob.g9_probe'])
+      await db.query(`CREATE FUNCTION bob.g9_probe_state() RETURNS void LANGUAGE plpgsql AS $$
+        BEGIN NULL; EXCEPTION WHEN unique_violation OR SQLSTATE '23503' THEN NULL; END $$`)
+      // Raising 23503 is not catching it (D55's switch trigger does this): the guard must not report it.
+      await db.query(`CREATE FUNCTION bob.g9_raises() RETURNS void LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'no such channel' USING ERRCODE = '23503'; END $$`)
+      assert.deepEqual((await find()).map((r) => r.fn), ['bob.g9_probe', 'bob.g9_probe_state'])
     })
   })
 
