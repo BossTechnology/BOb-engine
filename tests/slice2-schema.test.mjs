@@ -231,7 +231,10 @@ const SIGN_IN = new Set(['bob.users'])
 // owner (spec §6, §9); bob_app reads it.
 // Review of 27 Nov: alerts are written by the evaluator and the RS-33
 // trigger, as the owner; a row bob_app wrote could silence an escalation.
-const READ_ONLY = new Set(['bob.audit_log', 'bob.evaluation_state', 'bob.alert_log'])
+// Slice 4b (P2 a): a rejection row is written by bob.topic_register_proposed
+// alone, as the owner; bob_app reads it.
+const READ_ONLY = new Set(['bob.audit_log', 'bob.evaluation_state', 'bob.alert_log',
+  'bob.topic_rejections'])
 
 describe('§10 · bob_app grants, found rather than listed', () => {
   // P5 Q6 (a): a feeder staging table, found by its grants, is the third
@@ -262,6 +265,20 @@ describe('§10 · bob_app grants, found rather than listed', () => {
                  WHERE a.attrelid = c.oid AND a.attnum = k.conkey[1]) = 'org_id'`)
       const settings = new Set(settingRows.map((r) => r.qualified))
       assert.ok(settings.has('bob.sentiment_config'), 'the setting discovery found nothing')
+      // Slice 4b (F-64): the topic registry is configuration with a composite
+      // key, never deleted (a topic is retired, an alias too). Found by key:
+      // bob.topics and every table that is not a projection and holds a
+      // foreign key to it. Read, inserted and updated; no DELETE.
+      const { rows: registryRows } = await db.query(`
+        SELECT 'bob.topics' AS qualified WHERE to_regclass('bob.topics') IS NOT NULL
+        UNION
+        SELECT format('%I.%I', n.nspname, c.relname)
+          FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE k.contype = 'f' AND k.confrelid = to_regclass('bob.topics')`)
+      const registry = new Set(registryRows.map((r) => r.qualified).filter((q) => !projections.has(q)))
+      assert.ok(registry.has('bob.topics') && registry.has('bob.topic_aliases'),
+        'the registry discovery found nothing')
       const problems = []
       for (const t of await tenantTables(db)) {
         const { rows } = await db.query(`
@@ -281,7 +298,8 @@ describe('§10 · bob_app grants, found rather than listed', () => {
         const want = projections.has(t.qualified) || READ_ONLY.has(t.qualified) ? ['SELECT']
           : staging.has(t.qualified) ? ['SELECT', 'DELETE']
           : SIGN_IN.has(t.qualified) ? ['SELECT', 'UPDATE']
-          : keysAlert.has(t.qualified) || settings.has(t.qualified) ? ['SELECT', 'INSERT', 'UPDATE']
+          : keysAlert.has(t.qualified) || settings.has(t.qualified) || registry.has(t.qualified)
+            ? ['SELECT', 'INSERT', 'UPDATE']
           : ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
         const got = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'].filter((p) => held.has(p))
         if (got.join() !== want.join()) problems.push(`${t.qualified}: ${got.join(',') || 'none'}`)

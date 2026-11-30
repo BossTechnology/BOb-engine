@@ -27,6 +27,11 @@ Términos del proyecto y su significado exacto. Úsalos en código, commits, doc
 | Tipos de actor presentes (`actor_types`) | Columna de `v_feeder_channel_map`: los `actor_type` con `present = true` en la mezcla del canal. El alimentador solo escribe ceros para ellos. | F-38 |
 | Marca de agua del tenant | El mayor `source_watermark` de sus proyecciones. Con el lag actual del canal decide si un bucket sin fila ya selló (R3). | Spec Slice 3 §3 (R3) |
 | `affected_members` | Consulta a la fuente de verdad, nombrada en el contrato: miembros como filas, lo anónimo como conteo de interacciones. | Contrato §7.3 |
+| Tema (`bob.topics`) | Entrada del registro de temas de una organización. Las proyecciones lo nombran por `topic_id`, nunca por texto libre. Nunca se borra: se retira. | Spec Slice 4b §5 |
+| Tema propuesto (`proposed`) | Tema que el alimentador dio de alta por `bob.topic_register_proposed` con la etiqueta del drone. Se cuenta y no admite umbral. Lo firma una persona al pasarlo a `registered`. La decisión de Federico lo llama `pending`. | Spec Slice 4b §5.2 (F-72) |
+| Tope de propuestos (`proposed_cap`) | Cuántos temas propuestos admite una organización a la vez. Sin declarar, no entra ninguno (`cap_not_declared`). Lo que no entra es una fila de `bob.topic_rejections` con su motivo. | Spec Slice 4b §6 (P10 a) |
+| Versión de la lista de términos | Sube en uno con cada tema que entra o sale de `registered` y cada alias que se crea, se retira o cambia `exact`. `bob.topic_term_list_version(org)`. | Spec Slice 4b §7 |
+| Mínimo de términos (`term_min_count`) | Conteo mínimo para que un término se escriba, por organización; 5 por defecto. Sin declarar, no se escribe ningún término. | Spec Slice 4b P11 a |
 | `abandoned_in_queue` | Abandono antes de que alguien atendiera; problema de personal, no de conversación. Siempre `user`. | Contrato §6.1 |
 | P5 | La capa de aplicación de BzzzBX (Runbook v1 §7): esquema de proyección, los tres roles con sus grants y el mecanismo de migraciones. Decisión de BzzzBX, sin número hasta firmarse. | `docs/p5-application-layer.md` |
 | Fantasma (*ghost*) | Actor `user` en el peldaño `ghost`: un miembro que escribió y no está registrado. Lo crea la reconciliación de fantasmas como `bob_app`, nunca el alimentador (Q13). | Contrato §7.2 |
