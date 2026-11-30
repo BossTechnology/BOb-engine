@@ -280,6 +280,9 @@ export async function run({ env = process.env, argv = process.argv.slice(2), dep
   const connect = deps.connect ?? (async (url) => {
     const { default: pg } = await import('pg')
     const c = new pg.Client({ connectionString: url })
+    // Without a listener a socket error (ETIMEDOUT while closing, say) is an uncaught
+    // exception: said instead, and the run's own exit code stands.
+    c.on('error', (e) => log({ event: 'db_error', code: e.code ?? null, message: e.message }))
     await c.connect()
     return c
   })
