@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import {
   readConfig, readArgs, stepsOf, checkSources, run, ConfigError, PASSWORD_KEY, readSecretFile, MAX_SECRET_FILE_BYTES,
+  closeDb, DB_CLOSE_MS,
 } from '../feeder/main.mjs'
 import { REPO_ROOT } from './helpers/db.mjs'
 
@@ -465,5 +466,91 @@ describe('the documented environment', () => {
     assert.ok(read.length >= 15, `found only ${read.length} variables in main.mjs`)
     const doc = readFileSync(resolve(REPO_ROOT, '.env.example'), 'utf8')
     for (const v of read) assert.match(doc, new RegExp(`^#?\\s*${v}=`, 'm'), `${v} is not in .env.example`)
+  })
+})
+
+// ── closing the database (model-01, 30 Nov) ─────────────────────────────────
+// pg's end() resolves only when the other side closes the socket. On model-01 something
+// in between did not, and every run hung after its last line until the box's timeout
+// (600 s) cut it with 124: deploy.sh --feeder installed no cron. The close is bounded.
+describe('closing the database', () => {
+  const hanging = () => {
+    const c = { destroyed: false }
+    return { c, db: { end: () => new Promise(() => {}), connection: { stream: { destroy: () => { c.destroyed = true } } } } }
+  }
+
+  test('the default bound is a few seconds, far under the box\'s 600 s', () => {
+    assert.ok(DB_CLOSE_MS > 0 && DB_CLOSE_MS <= 10_000)
+  })
+
+  test('an end() that never resolves: bounded, said, socket destroyed', async () => {
+    const logs = []; const { c, db } = hanging()
+    const t0 = Date.now()
+    await closeDb(db, { log: (o) => logs.push(o), ms: 50 })
+    assert.ok(Date.now() - t0 < 2_000)
+    assert.ok(c.destroyed)
+    assert.deepEqual(logs.map((l) => l.event), ['db_close_timeout'])
+  })
+
+  test('an end() that resolves: nothing said, nothing destroyed', async () => {
+    const logs = []; let destroyed = false
+    await closeDb({ end: async () => {}, connection: { stream: { destroy: () => { destroyed = true } } } }, { log: (o) => logs.push(o), ms: 50 })
+    assert.equal(destroyed, false)
+    assert.deepEqual(logs, [])
+  })
+
+  test('an end() that rejects or throws: said, socket destroyed, no throw', async () => {
+    for (const end of [async () => { throw new Error('gone') }, () => { throw new Error('gone') }]) {
+      const logs = []; let destroyed = false
+      await closeDb({ end, connection: { stream: { destroy: () => { destroyed = true } } } }, { log: (o) => logs.push(o), ms: 50 })
+      assert.ok(destroyed)
+      assert.deepEqual(logs.map((l) => l.event), ['db_close_failed'])
+    }
+  })
+
+  test('no channels and a close that hangs: run() still ends with 1', async () => {
+    const h = harness({ channels: [] }); const { c, db } = hanging()
+    h.deps.connect = async () => db; h.deps.closeMs = 50
+    const r = await run({ env: ENV, argv: [], deps: h.deps })
+    assert.equal(r.exitCode, 1)
+    assert.ok(c.destroyed)
+    assert.deepEqual(h.logs.map((l) => l.event), ['no_channels', 'db_close_timeout'])
+  })
+
+  test('an ordinary run and a close that hangs: run() still ends with 0', async () => {
+    const h = harness(); const { c, db } = hanging()
+    h.deps.connect = async () => db; h.deps.closeMs = 50
+    const r = await run({ env: ENV, argv: [], deps: h.deps })
+    assert.equal(r.exitCode, 0)
+    assert.ok(c.destroyed && h.calls.stored.closed)
+    assert.equal(h.logs.at(-1).event, 'db_close_timeout')
+  })
+
+  test('as a process: a peer that never closes its side no longer keeps the feeder alive', () => {
+    // A real socket to a server that keeps its half open (allowHalfOpen): the loop stays
+    // busy exactly as on model-01. The child must exit with run()'s code, in seconds.
+    const child = `
+      import net from 'node:net'
+      import { run } from ${JSON.stringify(resolve(REPO_ROOT, 'feeder/main.mjs'))}
+      const server = net.createServer({ allowHalfOpen: true }, () => {}).listen(0, '127.0.0.1', async () => {
+        server.unref()
+        const socket = net.connect({ port: server.address().port, host: '127.0.0.1', allowHalfOpen: true })
+        await new Promise((r) => socket.once('connect', r))
+        const db = { end: () => new Promise((r) => { socket.end(); socket.once('close', r) }), connection: { stream: socket } }
+        const r = await run({ env: ${JSON.stringify(ENV)}, argv: [], deps: {
+          log: (o) => process.stdout.write(JSON.stringify(o) + '\\n'),
+          readText: (p) => (${JSON.stringify(FILES)})[p],
+          connect: async () => db, closeMs: 300,
+          readMaps: async () => ({ channelByKey: new Map() }),
+        } })
+        process.exitCode = r.exitCode
+      })`
+    const t0 = Date.now()
+    const p = spawnSync(process.execPath, ['--input-type=module', '-e', child], { encoding: 'utf8', timeout: 15_000 })
+    assert.equal(p.signal, null, `the feeder did not exit by itself in 15 s; stdout: ${p.stdout}`)
+    assert.equal(p.status, 1, p.stderr)
+    assert.match(p.stdout, /"event":"no_channels"/)
+    assert.match(p.stdout, /"event":"db_close_timeout"/)
+    assert.ok(Date.now() - t0 < 15_000)
   })
 })

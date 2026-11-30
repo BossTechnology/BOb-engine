@@ -280,6 +280,9 @@ export async function run({ env = process.env, argv = process.argv.slice(2), dep
   const connect = deps.connect ?? (async (url) => {
     const { default: pg } = await import('pg')
     const c = new pg.Client({ connectionString: url })
+    // Without a listener a socket error (ETIMEDOUT while closing, say) is an uncaught
+    // exception: said instead, and the run's own exit code stands.
+    c.on('error', (e) => log({ event: 'db_error', code: e.code ?? null, message: e.message }))
     await c.connect()
     return c
   })
@@ -350,8 +353,38 @@ export async function run({ env = process.env, argv = process.argv.slice(2), dep
     return { exitCode: 0, done, memberRefs }
   } finally {
     store?.close?.()
-    await db.end?.()
+    await closeDb(db, { log, ms: deps.closeMs })
   }
+}
+
+// How long the feeder waits for the database to finish closing the connection.
+export const DB_CLOSE_MS = 5_000
+
+// pg's end() sends Terminate, half-closes the socket and resolves only when the other
+// side closes too. Something in between that does not pass the close on (model-01,
+// 30 Nov) left every run hanging after its last line until the box's timeout cut it
+// (124, no cron). So the close is bounded: past DB_CLOSE_MS the socket is destroyed,
+// said with a line, and the run's own exit code stands. The timer is not unref'd:
+// with it unref'd a close that hangs without holding the loop would end the process
+// before run() resolves, with exit code 0.
+export async function closeDb(db, { log = () => {}, ms = DB_CLOSE_MS } = {}) {
+  if (!db?.end) return
+  const LATE = Symbol('late')
+  let timer
+  const late = new Promise((r) => { timer = setTimeout(() => r(LATE), ms) })
+  let clean = false
+  try {
+    const outcome = await Promise.race([Promise.resolve(db.end()), late])
+    if (outcome === LATE) {
+      log({ event: 'db_close_timeout', seconds: ms / 1000,
+        message: 'the database did not finish closing the connection; the socket is destroyed' })
+    } else clean = true
+  } catch (e) {
+    log({ event: 'db_close_failed', message: e.message })
+  } finally {
+    clearTimeout(timer)
+  }
+  if (!clean) db.connection?.stream?.destroy?.()
 }
 
 // Run as a script.
