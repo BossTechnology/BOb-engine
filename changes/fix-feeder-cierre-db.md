@@ -1,0 +1,1 @@
+- fix(feeder): el cierre de la base tiene límite (5 s) y luego destruye el socket; en model-01 cada pasada colgaba hasta el timeout de 600 s y no se instalaba el cron.
