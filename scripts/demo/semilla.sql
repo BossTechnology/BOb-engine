@@ -104,7 +104,7 @@ SELECT c.org_id, c.id, unnest(v.caps)
 -- vuelve a ser el de la organización sola justo después.
 SELECT set_config('request.jwt.claims',
          json_build_object('org_id', current_setting('bob_demo.org'),
-                           'sub', md5('bob-demo:' || current_setting('bob_demo.org'))::uuid,
+                           'sub', md5(current_setting('bob_demo.org') || ' semilla demo')::uuid,
                            'app_role', 'admin')::text, true);
 INSERT INTO bob.sentiment_switch AS s (org_id, channel_id, switched_on, acceptance_ref)
 SELECT k.org_id, k.channel_id, true, 'demo-laboratorio-sin-cliente'
