@@ -28,7 +28,7 @@
 // feeder holds INSERT there and nothing else: it never creates an actor (Q13).
 
 import {
-  MEMBER_REF, kindOf, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
+  MEMBER_REF, kindOf, translate, MAPPED_FROM, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
   ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS,
 } from './event-mapping.mjs'
 
@@ -143,7 +143,8 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
   const convs = new Map()    // `${org}|${channel}|${correlation_id}` -> conversation
 
   const mapped = []
-  for (const e of events) {
+  for (const raw of events) {
+    const e = translate(raw)   // the Febor vocabulary; native names pass untouched
     if (boxTenant !== null && e['bzzz.tenant'] !== boxTenant) {
       if (inWindow(e)) counts.routeA++
       continue
@@ -250,7 +251,12 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
       }
       // F-39 · interaction duration lands at the close, on a channel that
       // declares resolution. It belongs to the conversation: `user` (O2).
-      if (ch.capabilities.includes('resolution') && conv.firstAt !== null) {
+      // A translated close that is the first event of its conversation (Febor:
+      // the close travels alone, under its own correlation) has no start to
+      // measure from; it writes no duration rather than a 0 ms one. Native
+      // closes keep their rule.
+      const noStart = e.attributes[MAPPED_FROM] !== undefined && conv.firstAt === t
+      if (ch.capabilities.includes('resolution') && conv.firstAt !== null && !noStart) {
         const k = `interaction_duration|user|${ch.channel_id}|${b}`
         if (!T.durations.has(k)) {
           T.durations.set(k, { channel: ch, bucket: b, measure: 'interaction_duration', actorType: 'user', values: [] })

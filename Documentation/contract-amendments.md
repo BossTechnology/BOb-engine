@@ -5356,3 +5356,35 @@ Fuera de 0.6, sin cambio:
   Henry y queda como estaba hasta que él diga otra cosa.
 - F-34 lleva la marca, pero su contenido es que cómo se resuelve una ref de AREP
   sigue abierto, fuera del Slice 3: se acepta que esté abierto, no una solución.
+
+## Feeder: el vocabulario de Febor (1 dic)
+
+**Hallazgo.** En la caja de Febor, el backfill del 8 oct al 1 dic terminó con
+`ok:true` y las ocho tablas `bob.proj_*` quedaron en 0: `kindOf()` solo conocía
+los nombres nativos (`turn`, `conversation_close`, …) y los conectores de Febor
+(`pbx`, `ycloud`, `ycloud-atencion`) escriben los suyos en
+`bzzz.business_events`, sin traducir.
+
+**Cambio.** `translate()` en `feeder/event-mapping.mjs`, antes de `kindOf()`,
+con una tabla explícita (`FEBOR_VOCABULARY`). Los nombres nativos y los
+desconocidos pasan sin tocar; un desconocido sigue siendo `other`. El evento
+traducido conserva sus atributos crudos y lleva `bob.mapped_from`. Propuesto
+para que Henry lo firme en el PR:
+
+| Nombre del conector | Clase | Qué afirma |
+|---|---|---|
+| `whatsapp.inbound_message.received`, `whatsapp.mensaje.recibido` | customer_turn | escribió un cliente |
+| `whatsapp.message.updated` con `whatsapp.estado = sent`, `whatsapp.estado.sent` | business_turn | la empresa envió; delivered, read y failed son el mismo mensaje: `other` |
+| `atencion.conversacion.resuelta` | close, `resolved` | human (ref `atencion.asesor.id`) si hay `atencion.ultimo.asesor`, si no asa |
+| `pbx.llamada.contestada` | close, `resolved` | human (ref `pbx.agente.id`) |
+
+Fuera: `business.failed` (mezcla llamada perdida, conversación sin respuesta y
+WhatsApp fallido; `proj_deliveries` guarda los intentos de la cola de salida de
+BOb, no esos), `pbx.cola.foto` y los demás resultados.
+
+**Regla nueva en el feeder.** Un cierre traducido que es el primer evento de su
+conversación no escribe `interaction_duration` (sería 0 ms): en Febor el cierre
+viaja solo, con su propia correlación. Los cierres nativos no cambian.
+
+`MEASURED`, `ZERO_RULES` y `kindOf()` no cambian; `tests/slice3-cell-state.test.mjs`
+sigue cuadrando. Pruebas: `tests/feeder-febor-vocabulary.test.mjs`.

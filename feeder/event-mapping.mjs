@@ -65,6 +65,67 @@ export const ZERO_PRECONDITIONS = {
 // has traffic (F-28's first source of liveness).
 export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close'])
 
+// ── The Febor vocabulary: connector names translated before kindOf ──────────
+// The connectors of the Febor box (pbx, ycloud, ycloud-atencion; Bzzz
+// conectores/fuentes/*.json) write their own event names into
+// bzzz.business_events, untranslated. translate() rewrites the ones in this
+// table into the native event the feeder already reads; every other name,
+// native or unknown, passes through untouched, and an unknown one is still
+// 'other'. The mapping is semantic and proposed for review: each row says what
+// it claims.
+//
+//   name                                  kind           what it claims
+//   whatsapp.inbound_message.received     customer_turn  a customer wrote (YCloud type)
+//   whatsapp.mensaje.recibido             customer_turn  the same, under the ycloud mapping's own name
+//   whatsapp.message.updated  (sent)      business_turn  the business sent a message; delivered, read
+//                                                        and failed are the same message again: other
+//   whatsapp.estado.sent                  business_turn  the same, under the ycloud mapping's own name
+//   atencion.conversacion.resuelta        close          resolved; human (actor.ref = atencion.asesor.id)
+//                                                        when atencion.ultimo.asesor is present, else asa
+//   pbx.llamada.contestada                close          resolved, human (actor.ref = pbx.agente.id)
+//
+// Left out, so 'other': business.failed (it means a missed call, an
+// unanswered conversation or a failed WhatsApp message, and proj_deliveries
+// holds BOb's own outbound attempts, not those), pbx.cola.foto, every other
+// pbx.llamada.<resultado> and atencion.conversacion.<resultado>, and any
+// WhatsApp status other than sent.
+export const MAPPED_FROM = 'bob.mapped_from'
+
+const present = (v) => v !== undefined && v !== null && v !== '' && v !== 'null'
+
+export const FEBOR_VOCABULARY = [
+  { name: 'whatsapp.inbound_message.received', kind: 'customer_turn',
+    to: () => ({ event_name: 'turn', attributes: { side: 'customer' } }) },
+  { name: 'whatsapp.mensaje.recibido', kind: 'customer_turn',
+    to: () => ({ event_name: 'turn', attributes: { side: 'customer' } }) },
+  { name: 'whatsapp.message.updated', kind: 'business_turn', when: 'whatsapp.estado = sent',
+    to: (a) => a['whatsapp.estado'] === 'sent'
+      ? { event_name: 'turn', attributes: { side: 'business' } } : null },
+  { name: 'whatsapp.estado.sent', kind: 'business_turn',
+    to: () => ({ event_name: 'turn', attributes: { side: 'business' } }) },
+  { name: 'atencion.conversacion.resuelta', kind: 'close',
+    to: (a) => present(a['atencion.ultimo.asesor'])
+      ? { event_name: 'conversation_close',
+        attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': a['atencion.asesor.id'] } }
+      : { event_name: 'conversation_close', attributes: { outcome: 'resolved', 'actor.type': 'asa' } } },
+  { name: 'pbx.llamada.contestada', kind: 'close',
+    to: (a) => ({ event_name: 'conversation_close',
+      attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': a['pbx.agente.id'] } }) },
+]
+const VOCABULARY = new Map(FEBOR_VOCABULARY.map((r) => [r.name, r]))
+
+// A new event, never the one given: the raw attributes stay, the translated
+// ones are added on top, and MAPPED_FROM keeps the connector's name.
+export function translate(e) {
+  const row = VOCABULARY.get(e.event_name)
+  if (!row) return e
+  const raw = e.attributes ?? {}
+  const to = row.to(raw)
+  if (!to) return e
+  return { ...e, event_name: to.event_name,
+    attributes: { ...raw, ...to.attributes, [MAPPED_FROM]: e.event_name } }
+}
+
 export function kindOf(e) {
   switch (e.event_name) {
     case 'turn':

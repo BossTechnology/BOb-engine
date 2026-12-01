@@ -1,0 +1,1 @@
+- feat(feeder): traduce el vocabulario de los conectores de Febor (pbx, ycloud, ycloud-atencion) antes de `kindOf`; antes todo caía en `other` y las proyecciones quedaban vacías.
