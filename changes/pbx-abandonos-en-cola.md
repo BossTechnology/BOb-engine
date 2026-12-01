@@ -1,0 +1,1 @@
+- feat(feeder): los abandonos del PBX de Febor (`business.failed` abandonada o expirada, `exitwithkey`, `exitempty`) cuentan en `abandoned_in_queue` con actor `user`; la métrica entra en `MEASURED` con su camino de conteo.

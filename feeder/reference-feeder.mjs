@@ -195,6 +195,14 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
       conv.waitingSince = null
     }
 
+    // abandoned_in_queue: degenerate, always `user` (§9.2). Counted like the
+    // close metrics, whatever the capabilities; the zero needs `queue`.
+    if (kind === 'queue_abandon') {
+      const b = iso(bucketOf(e.event_time))
+      bump(T.metric, `abandoned_in_queue|user|${ch.channel_id}|${b}`,
+        { channel: ch, bucket: b, metric: 'abandoned_in_queue', actorType: 'user', n: 0 }, 'n')
+    }
+
     if (kind === 'probe' && ch.capabilities.includes('health_uptime')) {
       const b = iso(bucketOf(e.event_time))
       liveness(T, ch, b).probe = true

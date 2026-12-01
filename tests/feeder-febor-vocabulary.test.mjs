@@ -68,7 +68,7 @@ describe('the translation table', () => {
     assert.ok(Array.isArray(FEBOR_VOCABULARY) && FEBOR_VOCABULARY.length > 0)
     for (const row of FEBOR_VOCABULARY) {
       assert.equal(typeof row.name, 'string')
-      assert.ok(['customer_turn', 'business_turn', 'close'].includes(row.kind), row.name)
+      assert.ok(['customer_turn', 'business_turn', 'close', 'queue_abandon'].includes(row.kind), row.name)
     }
   })
 
@@ -258,5 +258,79 @@ describe('a translated event without an actor ref', () => {
     const { counts } = rowsOf([ev('pbx', 'pbx.llamada.contestada', { 'pbx.agente.id': 'agente-desconocido' }, 6)])
     assert.equal(counts.routeB, 1)
     assert.equal(counts.translatedWithoutRef, 0)
+  })
+})
+
+// The PBX abandonments (Henry, 1 Dec). The pbx connector emits ONE event per
+// call (Bzzz conectores/nucleo/mapeo.py, _nombre): business.failed when the
+// result is abandonada or expirada, pbx.llamada.<resultado> otherwise. The
+// result travels in pbx.llamada.resultado either way. So a call is never
+// counted twice, and business.failed of other sources (ycloud, the canary,
+// ycloud-atencion) carries no pbx result and stays other.
+describe('the PBX abandonments, into abandoned_in_queue', () => {
+  const call = (name, resultado, min = 7) => ev('pbx', name,
+    { 'pbx.llamada.resultado': resultado, 'pbx.cola': 'servicio', 'pbx.central.id': 'central-demo' }, min)
+  const ABANDONED = [
+    call('business.failed', 'abandonada'), call('business.failed', 'expirada'),
+    call('pbx.llamada.exitwithkey', 'exitwithkey'), call('pbx.llamada.exitempty', 'exitempty'),
+  ]
+  const queueRows = (t) => (t?.proj_metric_counts ?? []).filter((r) => r.metric_id === 'abandoned_in_queue')
+
+  test('each abandonment is the queue_abandon kind', () => {
+    for (const e of ABANDONED) assert.equal(kindOf(translate(e)), 'queue_abandon', e.event_name)
+  })
+
+  test('each writes abandoned_in_queue, actor user, count 1, on the pbx channel', () => {
+    for (const e of ABANDONED) {
+      const { t } = rowsOf([e])
+      const r = queueRows(t).filter((x) => x.event_count > 0)
+      assert.equal(r.length, 1, e.event_name)
+      assert.equal(r[0].actor_type, 'user')
+      assert.equal(r[0].event_count, 1)
+      assert.equal(r[0].channel_id, 'ch-pbx')
+    }
+  })
+
+  test('four calls in one bucket count four, once each', () => {
+    const { t } = rowsOf(ABANDONED)
+    const r = queueRows(t).filter((x) => x.event_count > 0)
+    assert.equal(r.length, 1)
+    assert.equal(r[0].event_count, 4)
+  })
+
+  test('an abandonment is traffic: the bucket is live, and the other measured metrics get their zero', () => {
+    const { t } = rowsOf([ABANDONED[0]])
+    assert.ok(t.proj_metric_counts.some((r) => r.metric_id === 'resolved' && r.event_count === 0))
+  })
+
+  test('busy, failed and desconocido stay other, and write nothing', () => {
+    for (const [name, res] of [['pbx.llamada.busy', 'busy'], ['pbx.llamada.failed', 'failed'],
+      ['pbx.llamada.desconocido', 'desconocido']]) {
+      const e = call(name, res)
+      assert.equal(kindOf(translate(e)), 'other', name)
+      const { t } = rowsOf([e])
+      for (const [table, rows] of Object.entries(t ?? {})) {
+        if (table === 'orgId') continue
+        assert.deepEqual(rows, [], `${name} wrote ${table}`)
+      }
+    }
+  })
+
+  test('business.failed from another source, or with another result, stays other', () => {
+    for (const e of [
+      ev('ycloud', 'business.failed', { 'whatsapp.estado': 'failed', 'whatsapp.error.codigo': '131026' }),
+      ev('ycloud-atencion', 'business.failed', { 'atencion.resultado': 'sin_respuesta' }),
+      ev('pbx', 'business.failed', { 'canario': 'si' }),
+      call('business.failed', 'otra_cosa'),
+    ]) {
+      assert.equal(kindOf(translate(e)), 'other', JSON.stringify(e.attributes))
+    }
+  })
+
+  test('a native event named queue_abandoned is not something the connectors send: the table is the only way in', () => {
+    // The native vocabulary keeps its meaning: no BOb native name changed.
+    for (const name of ['turn', 'conversation_close', 'orga_label', 'detection', 'delivery_attempt', 'uptime_probe']) {
+      assert.notEqual(kindOf({ event_name: name, attributes: { side: 'customer' } }), 'queue_abandon')
+    }
   })
 })
