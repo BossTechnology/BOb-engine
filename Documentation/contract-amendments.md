@@ -5388,3 +5388,11 @@ viaja solo, con su propia correlación. Los cierres nativos no cambian.
 
 `MEASURED`, `ZERO_RULES` y `kindOf()` no cambian; `tests/slice3-cell-state.test.mjs`
 sigue cuadrando. Pruebas: `tests/feeder-febor-vocabulary.test.mjs`.
+
+**Revisión de #89.** Un turno de negocio traducido no trae `actor.type`, y
+`proj_durations.actor_type` es NOT NULL: si un entrante y un `sent` compartieran
+conversación, el insert de toda la pasada fallaría. Ahora el turno traducido
+sin tipo no escribe `response_time` y se cuenta en `untypedTurns`; el tipo es
+el parámetro `actorType` de la fila de la tabla (hoy `null`). Un evento
+traducido que no trae `actor.ref` no suma a la ruta B (`unresolvedAgentRefs`):
+va a `translatedWithoutRef`. Los dos contadores salen en `step_done`.

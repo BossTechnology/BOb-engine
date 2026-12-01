@@ -202,3 +202,61 @@ describe('the projections each name fills', () => {
     }
   })
 })
+
+// Review of #89: a translated business turn carries no actor type, and the
+// column proj_durations.actor_type is NOT NULL. A null there fails the whole
+// pass's insert, so the feeder writes no response time for it and counts it.
+describe('a translated turn without an actor type', () => {
+  const sameConv = (sent) => {
+    const c = `corr-conv-${++n}`
+    return [
+      { ...ev('ycloud', 'whatsapp.inbound_message.received', { 'miembro.id': 'm:demo-2' }, 1), correlation_id: c },
+      { ...sent, event_time: at(2), correlation_id: c },
+    ]
+  }
+
+  test('an inbound and a sent in one conversation write no row with a null actor type', () => {
+    for (const s of [SENT, SENT_ES]) {
+      const { t, counts } = rowsOf(sameConv(s))
+      for (const table of ['proj_metric_counts', 'proj_durations']) {
+        for (const r of t[table]) assert.ok(r.actor_type !== undefined && r.actor_type !== null, `${table}: ${JSON.stringify(r)}`)
+      }
+      assert.ok(!t.proj_durations.some((r) => r.measure === 'response_time' && r.n > 0))
+      assert.equal(counts.untypedTurns, 1)
+    }
+  })
+
+  test('the table carries actorType: set it, and the response time is written under it', () => {
+    const row = FEBOR_VOCABULARY.find((r) => r.name === 'whatsapp.estado.sent')
+    assert.ok('actorType' in row, 'actorType is a parameter of the row')
+    const saved = row.actorType
+    row.actorType = 'asa'
+    try {
+      const { t, counts } = rowsOf(sameConv(SENT_ES))
+      const rt = t.proj_durations.filter((r) => r.measure === 'response_time' && r.n > 0)
+      assert.equal(rt.length, 1)
+      assert.equal(rt[0].actor_type, 'asa')
+      assert.equal(rt[0].sum_ms, 60_000)
+      assert.equal(counts.untypedTurns, 0)
+    } finally {
+      row.actorType = saved
+    }
+  })
+})
+
+// A translated event that brought no actor ref is not an unresolved ref: it
+// is counted apart, and the route B alarm keeps its meaning.
+describe('a translated event without an actor ref', () => {
+  test('does not count in route B, but in its own count', () => {
+    const { counts } = rowsOf([SENT, CLOSED_BY_ASA,
+      ev('pbx', 'pbx.llamada.contestada', { 'pbx.llamada.resultado': 'contestada' }, 6)])
+    assert.equal(counts.routeB, 0)
+    assert.equal(counts.translatedWithoutRef, 3)
+  })
+
+  test('a translated ref that BOb does not map still counts in route B', () => {
+    const { counts } = rowsOf([ev('pbx', 'pbx.llamada.contestada', { 'pbx.agente.id': 'agente-desconocido' }, 6)])
+    assert.equal(counts.routeB, 1)
+    assert.equal(counts.translatedWithoutRef, 0)
+  })
+})

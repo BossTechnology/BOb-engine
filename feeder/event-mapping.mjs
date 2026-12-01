@@ -80,6 +80,7 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close']
 //   whatsapp.message.updated  (sent)      business_turn  the business sent a message; delivered, read
 //                                                        and failed are the same message again: other
 //   whatsapp.estado.sent                  business_turn  the same, under the ycloud mapping's own name
+//                                                        (no actor type: no response time until set)
 //   atencion.conversacion.resuelta        close          resolved; human (actor.ref = atencion.asesor.id)
 //                                                        when atencion.ultimo.asesor is present, else asa
 //   pbx.llamada.contestada                close          resolved, human (actor.ref = pbx.agente.id)
@@ -92,17 +93,21 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close']
 export const MAPPED_FROM = 'bob.mapped_from'
 
 const present = (v) => v !== undefined && v !== null && v !== '' && v !== 'null'
+const businessTurn = (row) => ({ event_name: 'turn',
+  attributes: row.actorType ? { side: 'business', 'actor.type': row.actorType } : { side: 'business' } })
 
 export const FEBOR_VOCABULARY = [
   { name: 'whatsapp.inbound_message.received', kind: 'customer_turn',
     to: () => ({ event_name: 'turn', attributes: { side: 'customer' } }) },
   { name: 'whatsapp.mensaje.recibido', kind: 'customer_turn',
     to: () => ({ event_name: 'turn', attributes: { side: 'customer' } }) },
-  { name: 'whatsapp.message.updated', kind: 'business_turn', when: 'whatsapp.estado = sent',
-    to: (a) => a['whatsapp.estado'] === 'sent'
-      ? { event_name: 'turn', attributes: { side: 'business' } } : null },
-  { name: 'whatsapp.estado.sent', kind: 'business_turn',
-    to: () => ({ event_name: 'turn', attributes: { side: 'business' } }) },
+  // actorType: who sent it. Unknown for WhatsApp (the status does not say IA or
+  // advisor), so null: the turn writes no response time and is counted as
+  // untypedTurns. Setting 'asa' or 'human' here is the one-line decision.
+  { name: 'whatsapp.message.updated', kind: 'business_turn', when: 'whatsapp.estado = sent', actorType: null,
+    to: (a, row) => a['whatsapp.estado'] === 'sent' ? businessTurn(row) : null },
+  { name: 'whatsapp.estado.sent', kind: 'business_turn', actorType: null,
+    to: (a, row) => businessTurn(row) },
   { name: 'atencion.conversacion.resuelta', kind: 'close',
     to: (a) => present(a['atencion.ultimo.asesor'])
       ? { event_name: 'conversation_close',
@@ -120,7 +125,7 @@ export function translate(e) {
   const row = VOCABULARY.get(e.event_name)
   if (!row) return e
   const raw = e.attributes ?? {}
-  const to = row.to(raw)
+  const to = row.to(raw, row)
   if (!to) return e
   return { ...e, event_name: to.event_name,
     attributes: { ...raw, ...to.attributes, [MAPPED_FROM]: e.event_name } }

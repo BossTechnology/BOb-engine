@@ -135,7 +135,11 @@ function bump(map, key, base, field, by = 1) {
 // for it: a feeder that picks the wrong tenant cannot write it under the
 // right-looking claim.
 export function project(events, maps, watermark, { from, to, boxTenant = null }) {
-  const counts = { routeA: 0, routeB: 0 }
+  // untypedTurns: translated business turns with no actor type, which write no
+  // response time (proj_durations.actor_type is NOT NULL). translatedWithoutRef:
+  // translated events that brought no actor ref, kept out of route B so its
+  // alarm still means "a ref BOb does not map". Native events touch neither.
+  const counts = { routeA: 0, routeB: 0, untypedTurns: 0, translatedWithoutRef: 0 }
   const lo = new Date(from).getTime(); const hi = new Date(to).getTime()
   const inWindow = (e) => { const t = new Date(e.event_time).getTime(); return t >= lo && t < hi }
   const tenants = new Map()
@@ -177,7 +181,9 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
     // customer turn, attributed to the answering actor type, in its bucket.
     if (kind === 'customer_turn' && conv.waitingSince === null) conv.waitingSince = t
     if (kind === 'business_turn' && conv.waitingSince !== null) {
-      if (ch.capabilities.includes('response_time')) {
+      const untyped = e.attributes[MAPPED_FROM] !== undefined && !e.attributes['actor.type']
+      if (untyped) { if (inWindow(e)) counts.untypedTurns++ }
+      else if (ch.capabilities.includes('response_time')) {
         const b = iso(bucketOf(e.event_time))
         const type = e.attributes['actor.type']
         const k = `response_time|${type}|${ch.channel_id}|${b}`
@@ -200,7 +206,9 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
 
     if (kind === 'business_turn' || kind === 'close') {
       const who = resolveRef(maps, ch.org_id, e.attributes['actor.ref'], e.event_time)
-      if (!who) { if (inWindow(e)) counts.routeB++ }       // §7.2 route B, agent or ASA
+      const noRef = e.attributes[MAPPED_FROM] !== undefined && !e.attributes['actor.ref']
+      if (!who && noRef) { if (inWindow(e)) counts.translatedWithoutRef++ }
+      else if (!who) { if (inWindow(e)) counts.routeB++ }       // §7.2 route B, agent or ASA
       else conv.actors.set(who.actorId, who)
     }
 
@@ -520,7 +528,8 @@ export async function runFeeder(db, truth, {
       written[orgId] = await writeTenant(db, { orgId }, { from, to, watermark, feederVersion })
     }
   }
-  return { unmappedEvents: counts.routeA, unresolvedAgentRefs: counts.routeB, watermark, written }
+  return { unmappedEvents: counts.routeA, unresolvedAgentRefs: counts.routeB,
+    untypedTurns: counts.untypedTurns, translatedWithoutRef: counts.translatedWithoutRef, watermark, written }
 }
 
 // ── P5 Q6 (a) · the member refs it sees, staged for bob_app ────────────────
