@@ -5396,3 +5396,7 @@ sin tipo no escribe `response_time` y se cuenta en `untypedTurns`; el tipo es
 el parámetro `actorType` de la fila de la tabla (hoy `null`). Un evento
 traducido que no trae `actor.ref` no suma a la ruta B (`unresolvedAgentRefs`):
 va a `translatedWithoutRef`. Los dos contadores salen en `step_done`.
+
+**Decisión de Henry (1 dic):** «Sin atribuir por ahora». Los envíos de WhatsApp
+de Febor quedan sin `actor.type` (`actorType: null` en las dos filas de
+`sent`): no escriben `response_time` y se cuentan en `untypedTurns`.

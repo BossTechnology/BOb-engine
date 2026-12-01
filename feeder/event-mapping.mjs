@@ -104,6 +104,7 @@ export const FEBOR_VOCABULARY = [
   // actorType: who sent it. Unknown for WhatsApp (the status does not say IA or
   // advisor), so null: the turn writes no response time and is counted as
   // untypedTurns. Setting 'asa' or 'human' here is the one-line decision.
+  // Henry, 1 Dec: "Sin atribuir por ahora" (unattributed for now).
   { name: 'whatsapp.message.updated', kind: 'business_turn', when: 'whatsapp.estado = sent', actorType: null,
     to: (a, row) => a['whatsapp.estado'] === 'sent' ? businessTurn(row) : null },
   { name: 'whatsapp.estado.sent', kind: 'business_turn', actorType: null,
