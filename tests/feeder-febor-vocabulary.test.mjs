@@ -1,0 +1,262 @@
+// The Febor vocabulary. The connectors of the Febor box (pbx, ycloud,
+// ycloud-atencion) write their own event names into bzzz.business_events, and
+// the feeder read every one of them as 'other': a correct 54-day backfill left
+// every bob.proj_* table empty. event-mapping.mjs now translates them, through
+// one table (FEBOR_VOCABULARY), before kindOf reads them.
+//
+// Pure: project() over synthetic events with the shape of Febor's, no database.
+// Every value is invented.
+
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import { project } from '../feeder/reference-feeder.mjs'
+import { translate, kindOf, FEBOR_VOCABULARY, MAPPED_FROM } from '../feeder/event-mapping.mjs'
+
+const FROM = '2026-11-18T00:00:00.000Z'
+const TO = '2026-11-18T01:00:00.000Z'
+const WATERMARK = new Date('2026-11-19T00:00:00.000Z')   // everything sealed
+const at = (min) => new Date(Date.parse(FROM) + min * 60_000).toISOString()
+
+const ORG = 'org-febor'
+const chan = (key) => ({
+  org_id: ORG, tenant_slug: 'febor', source_key: key, channel_id: `ch-${key}`,
+  capabilities: ['resolution', 'response_time', 'orga_conversation'],
+  lag_seconds: 0, idle_bound_seconds: null, actor_types: ['asa', 'human'],
+})
+const ADVISOR = 'h:asesor-demo'
+const AGENT = 'agente-07'
+const maps = {
+  channelByKey: new Map(['ycloud', 'ycloud-atencion', 'pbx'].map((k) => [`febor\u0000${k}`, chan(k)])),
+  actorRows: new Map([
+    [`${ORG}\u0000${ADVISOR}`, [{ actor_id: 'actor-advisor', actor_type: 'human', valid_from: null }]],
+    [`${ORG}\u0000${AGENT}`, [{ actor_id: 'actor-agent', actor_type: 'human', valid_from: null }]],
+  ]),
+}
+
+let n = 0
+const ev = (source, name, attributes, min = 1) => ({
+  event_time: at(min), 'bzzz.tenant': 'febor', source_key: source,
+  correlation_id: `corr-${++n}`, event_name: name, attributes,
+})
+
+// Synthetic Febor events, one per name of the table.
+const INBOUND = ev('ycloud', 'whatsapp.inbound_message.received',
+  { 'miembro.id': 'm:demo-1', 'whatsapp.mensaje.tipo': 'text' })
+const INBOUND_ES = ev('ycloud', 'whatsapp.mensaje.recibido', { 'miembro.id': 'm:demo-1' })
+const SENT = ev('ycloud', 'whatsapp.message.updated', { 'whatsapp.estado': 'sent' })
+const SENT_ES = ev('ycloud', 'whatsapp.estado.sent', { 'whatsapp.estado': 'sent' })
+const CLOSED_BY_ADVISOR = ev('ycloud-atencion', 'atencion.conversacion.resuelta', {
+  'atencion.resultado': 'resuelta', 'atencion.asesor.id': ADVISOR,
+  'atencion.ultimo.cliente': '2026-11-18 00:01:00', 'atencion.ultimo.asesor': '2026-11-18 00:02:00',
+  'atencion.cierre': '1795046520',
+}, 3)
+const CLOSED_BY_ASA = ev('ycloud-atencion', 'atencion.conversacion.resuelta', {
+  'atencion.resultado': 'resuelta', 'atencion.ultimo.cliente': '2026-11-18 00:01:00',
+  'atencion.ultimo.ia': '2026-11-18 00:02:00', 'atencion.cierre': '1795046520',
+}, 4)
+const ANSWERED = ev('pbx', 'pbx.llamada.contestada',
+  { 'pbx.llamada.resultado': 'contestada', 'pbx.agente.id': AGENT, 'pbx.cola': 'servicio' }, 5)
+
+const rowsOf = (events) => {
+  const out = project(events, maps, WATERMARK, { from: FROM, to: TO })
+  return { counts: out.counts, t: out.tenants.find((t) => t.orgId === ORG) }
+}
+const counted = (t, metric) => (t?.proj_metric_counts ?? []).filter((r) => r.metric_id === metric && r.event_count > 0)
+
+describe('the translation table', () => {
+  test('is a table: every entry names its kind, and the reviewer can read it', () => {
+    assert.ok(Array.isArray(FEBOR_VOCABULARY) && FEBOR_VOCABULARY.length > 0)
+    for (const row of FEBOR_VOCABULARY) {
+      assert.equal(typeof row.name, 'string')
+      assert.ok(['customer_turn', 'business_turn', 'close'].includes(row.kind), row.name)
+    }
+  })
+
+  test('each Febor name becomes the kind of the table', () => {
+    assert.equal(kindOf(translate(INBOUND)), 'customer_turn')
+    assert.equal(kindOf(translate(INBOUND_ES)), 'customer_turn')
+    assert.equal(kindOf(translate(SENT)), 'business_turn')
+    assert.equal(kindOf(translate(SENT_ES)), 'business_turn')
+    assert.equal(kindOf(translate(CLOSED_BY_ADVISOR)), 'close')
+    assert.equal(kindOf(translate(ANSWERED)), 'close')
+  })
+
+  test('a status other than sent stays other: delivered and read do not count twice', () => {
+    for (const s of ['delivered', 'read', 'failed']) {
+      assert.equal(kindOf(translate(ev('ycloud', 'whatsapp.message.updated', { 'whatsapp.estado': s }))), 'other', s)
+      assert.equal(kindOf(translate(ev('ycloud', `whatsapp.estado.${s}`, { 'whatsapp.estado': s }))), 'other', s)
+    }
+    assert.equal(kindOf(translate(ev('ycloud', 'whatsapp.message.updated', {}))), 'other')
+  })
+
+  test('names left out stay other: failures, queue snapshots, other results, unknown names', () => {
+    for (const name of ['business.failed', 'pbx.cola.foto', 'pbx.llamada.abandonada', 'pbx.llamada.expirada',
+      'pbx.llamada.transcrita', 'atencion.conversacion.sin_respuesta', 'atencion.conversacion.abierta',
+      'whatsapp.something.new', 'no.such.event']) {
+      assert.equal(kindOf(translate(ev('pbx', name, {}))), 'other', name)
+    }
+  })
+
+  test('the native BOb events pass through untouched', () => {
+    for (const e of [
+      ev('x', 'turn', { side: 'customer' }), ev('x', 'turn', { side: 'business', 'actor.ref': 'a' }),
+      ev('x', 'conversation_close', { outcome: 'escalated', 'actor.type': 'asa' }),
+      ev('x', 'orga_label', { turn_id: 't' }), ev('x', 'uptime_probe', { uptime_seconds: 1 }),
+    ]) {
+      assert.equal(translate(e), e)
+    }
+  })
+
+  test('a close is resolved; the actor is human with an advisor, asa without', () => {
+    const human = translate(CLOSED_BY_ADVISOR).attributes
+    assert.equal(human.outcome, 'resolved')
+    assert.equal(human['actor.type'], 'human')
+    assert.equal(human['actor.ref'], ADVISOR)
+    const asa = translate(CLOSED_BY_ASA).attributes
+    assert.equal(asa.outcome, 'resolved')
+    assert.equal(asa['actor.type'], 'asa')
+    const call = translate(ANSWERED).attributes
+    assert.equal(call.outcome, 'resolved')
+    assert.equal(call['actor.type'], 'human')
+    assert.equal(call['actor.ref'], AGENT)
+  })
+
+  test('the translated event keeps the raw attributes and says where it came from', () => {
+    const t = translate(INBOUND)
+    assert.equal(t.attributes['miembro.id'], 'm:demo-1')
+    assert.equal(t.attributes[MAPPED_FROM], 'whatsapp.inbound_message.received')
+    assert.equal(INBOUND.event_name, 'whatsapp.inbound_message.received', 'the input is not mutated')
+    assert.equal(INBOUND.attributes[MAPPED_FROM], undefined)
+  })
+})
+
+describe('the projections each name fills', () => {
+  test('an inbound WhatsApp message is a customer turn: proj_metric_counts, and liveness', () => {
+    for (const e of [INBOUND, INBOUND_ES]) {
+      const { t } = rowsOf([e])
+      assert.ok(t, e.event_name)
+      assert.ok(t.proj_metric_counts.some((r) => r.channel_id === 'ch-ycloud'), e.event_name)
+      // orga_conversation: the turn is counted as the denominator of the label failures.
+      assert.ok(t.proj_metric_counts.some((r) => r.metric_id === 'label_missing' && r.event_count === 1))
+    }
+  })
+
+  test('a sent status is a business turn: liveness, and the observed zero at seal', () => {
+    for (const e of [SENT, SENT_ES]) {
+      const { t } = rowsOf([e])
+      assert.ok(t, e.event_name)
+      assert.ok(t.proj_metric_counts.some((r) => r.metric_id === 'resolved' && r.event_count === 0))
+      assert.ok(t.proj_durations.some((r) => r.measure === 'response_time' && r.n === 0))
+    }
+  })
+
+  test('a resolved attention is a close: resolved counted, and the advisor credited', () => {
+    const { t, counts } = rowsOf([CLOSED_BY_ADVISOR])
+    const r = counted(t, 'resolved')
+    assert.equal(r.length, 1)
+    assert.equal(r[0].actor_type, 'human')
+    assert.equal(r[0].channel_id, 'ch-ycloud-atencion')
+    assert.ok(t.proj_actor_metrics.some((a) => a.actor_id === 'actor-advisor' && a.metric_id === 'resolved'))
+    assert.equal(counts.routeB, 0)
+  })
+
+  test('closed by the assistant: resolved under asa', () => {
+    const { t } = rowsOf([CLOSED_BY_ASA])
+    const r = counted(t, 'resolved')
+    assert.equal(r.length, 1)
+    assert.equal(r[0].actor_type, 'asa')
+  })
+
+  test('an answered call is a close: resolved under human, the agent credited', () => {
+    const { t } = rowsOf([ANSWERED])
+    const r = counted(t, 'resolved')
+    assert.equal(r.length, 1)
+    assert.equal(r[0].actor_type, 'human')
+    assert.equal(r[0].channel_id, 'ch-pbx')
+    assert.ok(t.proj_actor_metrics.some((a) => a.actor_id === 'actor-agent' && a.metric_id === 'resolved'))
+  })
+
+  test('a translated close that is the first event of its conversation writes no 0 ms duration', () => {
+    for (const e of [CLOSED_BY_ADVISOR, ANSWERED]) {
+      const { t } = rowsOf([e])
+      assert.ok(!t.proj_durations.some((r) => r.measure === 'interaction_duration' && r.n > 0), e.event_name)
+    }
+  })
+
+  test('an unknown name, a failure or a queue snapshot fills no projection', () => {
+    for (const name of ['no.such.event', 'business.failed', 'pbx.cola.foto', 'pbx.llamada.abandonada']) {
+      const { t } = rowsOf([ev('pbx', name, { 'pbx.cola': 'servicio' })])
+      for (const [table, rows] of Object.entries(t ?? {})) {
+        if (table === 'orgId') continue
+        assert.deepEqual(rows, [], `${name} wrote ${table}`)
+      }
+    }
+  })
+
+  test('delivered and read write nothing either', () => {
+    const { t } = rowsOf([ev('ycloud', 'whatsapp.message.updated', { 'whatsapp.estado': 'delivered' }),
+      ev('ycloud', 'whatsapp.message.updated', { 'whatsapp.estado': 'read' })])
+    for (const [table, rows] of Object.entries(t ?? {})) {
+      if (table === 'orgId') continue
+      assert.deepEqual(rows, [], table)
+    }
+  })
+})
+
+// Review of #89: a translated business turn carries no actor type, and the
+// column proj_durations.actor_type is NOT NULL. A null there fails the whole
+// pass's insert, so the feeder writes no response time for it and counts it.
+describe('a translated turn without an actor type', () => {
+  const sameConv = (sent) => {
+    const c = `corr-conv-${++n}`
+    return [
+      { ...ev('ycloud', 'whatsapp.inbound_message.received', { 'miembro.id': 'm:demo-2' }, 1), correlation_id: c },
+      { ...sent, event_time: at(2), correlation_id: c },
+    ]
+  }
+
+  test('an inbound and a sent in one conversation write no row with a null actor type', () => {
+    for (const s of [SENT, SENT_ES]) {
+      const { t, counts } = rowsOf(sameConv(s))
+      for (const table of ['proj_metric_counts', 'proj_durations']) {
+        for (const r of t[table]) assert.ok(r.actor_type !== undefined && r.actor_type !== null, `${table}: ${JSON.stringify(r)}`)
+      }
+      assert.ok(!t.proj_durations.some((r) => r.measure === 'response_time' && r.n > 0))
+      assert.equal(counts.untypedTurns, 1)
+    }
+  })
+
+  test('the table carries actorType: set it, and the response time is written under it', () => {
+    const row = FEBOR_VOCABULARY.find((r) => r.name === 'whatsapp.estado.sent')
+    assert.ok('actorType' in row, 'actorType is a parameter of the row')
+    const saved = row.actorType
+    row.actorType = 'asa'
+    try {
+      const { t, counts } = rowsOf(sameConv(SENT_ES))
+      const rt = t.proj_durations.filter((r) => r.measure === 'response_time' && r.n > 0)
+      assert.equal(rt.length, 1)
+      assert.equal(rt[0].actor_type, 'asa')
+      assert.equal(rt[0].sum_ms, 60_000)
+      assert.equal(counts.untypedTurns, 0)
+    } finally {
+      row.actorType = saved
+    }
+  })
+})
+
+// A translated event that brought no actor ref is not an unresolved ref: it
+// is counted apart, and the route B alarm keeps its meaning.
+describe('a translated event without an actor ref', () => {
+  test('does not count in route B, but in its own count', () => {
+    const { counts } = rowsOf([SENT, CLOSED_BY_ASA,
+      ev('pbx', 'pbx.llamada.contestada', { 'pbx.llamada.resultado': 'contestada' }, 6)])
+    assert.equal(counts.routeB, 0)
+    assert.equal(counts.translatedWithoutRef, 3)
+  })
+
+  test('a translated ref that BOb does not map still counts in route B', () => {
+    const { counts } = rowsOf([ev('pbx', 'pbx.llamada.contestada', { 'pbx.agente.id': 'agente-desconocido' }, 6)])
+    assert.equal(counts.routeB, 1)
+    assert.equal(counts.translatedWithoutRef, 0)
+  })
+})
