@@ -48,7 +48,11 @@ export const ZERO_RULES = {
 // not_observed. A metric joins this set in the same change that gives it a
 // counting path; tests/slice3-cell-state.test.mjs sees each one counted above
 // zero from the fixture, and no row for the others. 3.7 owes the same rule.
-export const MEASURED = new Set(['resolved', 'escalations', 'response_time', 'interaction_duration'])
+//
+// abandoned_in_queue joined on 1 Dec with its counting path: the queue_abandon
+// kind, which today only the Febor PBX vocabulary produces (below).
+export const MEASURED = new Set(['resolved', 'escalations', 'response_time', 'interaction_duration',
+  'abandoned_in_queue'])
 
 // F-28, corrected · the closed list of metrics whose measurement has a
 // precondition beyond the capability. A metric that gains one joins it in the
@@ -63,7 +67,8 @@ export const ZERO_PRECONDITIONS = {
 
 // The kinds of event that are an interaction's activity: a bucket that has one
 // has traffic (F-28's first source of liveness).
-export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close'])
+// A queue abandonment is a customer's attempt that nobody answered: activity too.
+export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close', 'queue_abandon'])
 
 // ── The Febor vocabulary: connector names translated before kindOf ──────────
 // The connectors of the Febor box (pbx, ycloud, ycloud-atencion; Bzzz
@@ -84,12 +89,22 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close']
 //   atencion.conversacion.resuelta        close          resolved; human (actor.ref = atencion.asesor.id)
 //                                                        when atencion.ultimo.asesor is present, else asa
 //   pbx.llamada.contestada                close          resolved, human (actor.ref = pbx.agente.id)
+//   business.failed  (pbx.llamada.resultado queue_abandon  abandoned_in_queue, user: the customer called
+//                     = abandonada|expirada)               and nobody answered (Henry, 1 Dec)
+//   pbx.llamada.exitwithkey               queue_abandon  the customer left the queue with a key
+//   pbx.llamada.exitempty                 queue_abandon  the queue ran out of agents
 //
-// Left out, so 'other': business.failed (it means a missed call, an
-// unanswered conversation or a failed WhatsApp message, and proj_deliveries
-// holds BOb's own outbound attempts, not those), pbx.cola.foto, every other
-// pbx.llamada.<resultado> and atencion.conversacion.<resultado>, and any
-// WhatsApp status other than sent.
+// The pbx connector emits ONE event per call (Bzzz nucleo/mapeo.py: the name
+// is business.failed for abandonada and expirada, pbx.llamada.<resultado>
+// otherwise), with the result in pbx.llamada.resultado either way: no call is
+// counted twice.
+//
+// Left out, so 'other': business.failed without a PBX abandonment result (a
+// failed WhatsApp message, an unanswered conversation, the canary;
+// proj_deliveries holds BOb's own outbound attempts, not those),
+// pbx.llamada.busy, .failed and .desconocido (technical or unclear: a question
+// for Henry), pbx.cola.foto, every other pbx.llamada.<resultado> and
+// atencion.conversacion.<resultado>, and any WhatsApp status other than sent.
 export const MAPPED_FROM = 'bob.mapped_from'
 
 const present = (v) => v !== undefined && v !== null && v !== '' && v !== 'null'
@@ -118,6 +133,14 @@ export const FEBOR_VOCABULARY = [
     to: (a) => ({ event_name: 'conversation_close',
       attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': a['pbx.agente.id'] } }) },
 ]
+const QUEUE_ABANDON = { event_name: 'queue_abandoned', attributes: {} }
+const PBX_ABANDONED = new Set(['abandonada', 'expirada'])
+FEBOR_VOCABULARY.push(
+  { name: 'business.failed', kind: 'queue_abandon', when: 'pbx.llamada.resultado in (abandonada, expirada)',
+    to: (a) => PBX_ABANDONED.has(a['pbx.llamada.resultado']) ? QUEUE_ABANDON : null },
+  { name: 'pbx.llamada.exitwithkey', kind: 'queue_abandon', to: () => QUEUE_ABANDON },
+  { name: 'pbx.llamada.exitempty', kind: 'queue_abandon', to: () => QUEUE_ABANDON },
+)
 const VOCABULARY = new Map(FEBOR_VOCABULARY.map((r) => [r.name, r]))
 
 // A new event, never the one given: the raw attributes stay, the translated
@@ -143,6 +166,10 @@ export function kindOf(e) {
     // §6.4, §5: an uptime probe emitting on a timer, the second source of
     // liveness (F-28). attributes: uptime_seconds, observed_seconds.
     case 'uptime_probe': return 'probe'
+    // The feeder's own name for a customer who left the queue unanswered
+    // (abandoned_in_queue, §9.2, O3). No connector sends it: translate()
+    // produces it from the Febor PBX vocabulary.
+    case 'queue_abandoned': return 'queue_abandon'
     default: return 'other'
   }
 }

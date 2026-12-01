@@ -5400,3 +5400,41 @@ va a `translatedWithoutRef`. Los dos contadores salen en `step_done`.
 **Decisión de Henry (1 dic):** «Sin atribuir por ahora». Los envíos de WhatsApp
 de Febor quedan sin `actor.type` (`actorType: null` en las dos filas de
 `sent`): no escriben `response_time` y se cuentan en `untypedTurns`.
+
+## Feeder: los abandonos del PBX de Febor en `abandoned_in_queue` (1 dic)
+
+**Hallazgo.** En la caja de Febor, del 8 oct al 1 dic, la fuente `pbx-febor`
+trae `business.failed` 1388, `pbx.llamada.exitwithkey` 421, `desconocido` 319,
+`exitempty` 10, `failed` 8 y `busy` 4, y ningún `pbx.llamada.abandonada` ni
+`expirada`. El feeder no tenía camino de conteo para `abandoned_in_queue`:
+estaba fuera de `MEASURED` y nunca se escribía.
+
+**Por código, no por la caja.** El conector `pbx` de Bzzz
+(`conectores/fuentes/pbx.json` y `nucleo/mapeo.py`, `_nombre`) emite **un
+evento por llamada**: `business.failed` si `resultado` es `abandonada` o
+`expirada`, y `pbx.llamada.<resultado>` en otro caso, nunca los dos. El
+resultado viaja siempre en `pbx.llamada.resultado`. Por eso no hay doble
+conteo, y el `business.failed` de otra fuente (ycloud, ycloud-atencion, el
+canario) no lleva ese atributo y sigue en `other`.
+
+**Cambio.** Propuesto para que Henry lo firme en el PR:
+
+| Nombre del conector | Clase | Métrica |
+|---|---|---|
+| `business.failed` con `pbx.llamada.resultado` = `abandonada` o `expirada` | queue_abandon | `abandoned_in_queue`, `user` |
+| `pbx.llamada.exitwithkey` | queue_abandon | `abandoned_in_queue`, `user` |
+| `pbx.llamada.exitempty` | queue_abandon | `abandoned_in_queue`, `user` |
+| `pbx.llamada.busy`, `.failed`, `.desconocido` | other | — (pregunta para Henry) |
+
+- Camino de conteo: la clase `queue_abandon` (el feeder la lee del nombre
+  propio `queue_abandoned`, que solo produce `translate()`) suma
+  `abandoned_in_queue` con `user`, como las métricas del cierre. Es tráfico
+  (liveness). `abandoned_in_queue` entra en `MEASURED` en este mismo cambio. Su
+  `ZERO_RULES` no cambia: capacidad `queue`, `user`, degenerada, sin
+  precondición de `idle_bound`.
+- `abandoned` (el de `idle_bound`) no se toca. Los nombres nativos de BOb no
+  cambian de sentido.
+- Guarda: `tests/slice3-cell-state.test.mjs` y su fixture ganan un abandono
+  nativo en el bucket 03:10 de WhatsApp. `abandoned_in_queue` sale de la lista
+  de no medidas, y el bucket de solo sonda, que declara `queue`, pasa a leer un
+  cero observado.

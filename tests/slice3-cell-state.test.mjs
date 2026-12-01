@@ -725,7 +725,9 @@ describe('F-28, corrected · no zero for a preconditioned metric', () => {
 
 // The review of PR #40: a zero for a metric the feeder has no way to count is
 // a zero nobody observed. WhatsApp declares disambiguation, queue and an idle
-// bound, has traffic and a probe, and the feeder counts none of the three.
+// bound, has traffic and a probe, and the feeder counts neither abandoned nor
+// disambiguation. abandoned_in_queue has had a counting path since 1 Dec (the
+// queue_abandon kind) and is measured.
 describe('F-28 · a zero only for a metric the feeder counts', () => {
   const UNMEASURED = Object.keys(ZERO_RULES).filter((m) => !MEASURED.has(m))
 
@@ -747,8 +749,8 @@ describe('F-28 · a zero only for a metric the feeder counts', () => {
        WHERE c.id = $1 GROUP BY c.id`, [WHATSAPP])
     assert.ok(w.idle_bound_seconds !== null, 'WhatsApp declares an idle bound')
     for (const c of ['disambiguation', 'queue']) assert.ok(w.caps.includes(c), `WhatsApp declares ${c}`)
-    assert.ok(UNMEASURED.includes('abandoned') && UNMEASURED.includes('disambiguation')
-      && UNMEASURED.includes('abandoned_in_queue'))
+    assert.ok(UNMEASURED.includes('abandoned') && UNMEASURED.includes('disambiguation'))
+    assert.ok(MEASURED.has('abandoned_in_queue'))
     const { rows } = await db.query(`
       SELECT metric_id AS m, count(*)::int AS n FROM bob.proj_metric_counts
        WHERE org_id = ANY($1::uuid[]) AND metric_id = ANY($2) GROUP BY 1
@@ -761,12 +763,28 @@ describe('F-28 · a zero only for a metric the feeder counts', () => {
   test('so their cells read not_observed on a sealed bucket with liveness, never observed', async () => {
     assert.ok((await livenessInTruth()).has(`${WHATSAPP}|2026-11-18T03:00:00.000Z`), 'the probe bucket is live')
     const list = await cells(TENANT_A, [WHATSAPP], { from: '2026-11-18T03:00:00Z', to: '2026-11-18T03:05:00Z' })
-    for (const m of ['abandoned', 'disambiguation', 'abandoned_in_queue']) {
+    for (const m of ['abandoned', 'disambiguation']) {
       const mine = list.filter((c) => c.metric === m)
       assert.ok(mine.length > 0, `no ${m} cell`)
       assert.deepEqual(mine.filter((c) => c.state === 'observed'), [], `${m} observed`)
       assert.ok(mine.some((c) => c.state === 'not_observed'), `${m} never not_observed`)
     }
+  })
+})
+
+describe('abandoned_in_queue · counted from the queue_abandon kind, user only', () => {
+  test('the 03:10 abandonment is counted once, under user, on WhatsApp', async () => {
+    const { rows } = await db.query(`SELECT actor_type, event_count::int AS n FROM bob.proj_metric_counts
+      WHERE org_id = $1 AND channel_id = $2 AND metric_id = 'abandoned_in_queue'
+        AND bucket_start = '2026-11-18T03:10:00Z'`, [TENANT_A, WHATSAPP])
+    assert.deepEqual(rows, [{ actor_type: 'user', n: 1 }])
+  })
+
+  test('the probe-only bucket, which declares queue, reads an observed zero', async () => {
+    const { rows } = await db.query(`SELECT actor_type, event_count::int AS n FROM bob.proj_metric_counts
+      WHERE org_id = $1 AND channel_id = $2 AND metric_id = 'abandoned_in_queue'
+        AND bucket_start = '2026-11-18T03:00:00Z'`, [TENANT_A, WHATSAPP])
+    assert.deepEqual(rows, [{ actor_type: 'user', n: 0 }])
   })
 })
 
