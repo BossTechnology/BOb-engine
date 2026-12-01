@@ -1,0 +1,1 @@
+- fix(feeder): una llamada del PBX de Febor cuenta una vez aunque el tercero reenvíe el mismo id con otro resultado; gana el último en llegar (`ingested_at`, luego `event_time`, luego el orden), solo para eventos con `pbx.llamada.resultado` (no `transcrita` ni `cola.foto`). Los descartes se reportan en `supersededCalls` (`runFeeder`, `step_done`).

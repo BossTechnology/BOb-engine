@@ -330,6 +330,7 @@ export async function run({ env = process.env, argv = process.argv.slice(2), dep
         log({ event: 'step_done', step: i + 1, of: steps.length, ...step,
           unmappedEvents: r.unmappedEvents, unresolvedAgentRefs: r.unresolvedAgentRefs,
           untypedTurns: r.untypedTurns ?? 0, translatedWithoutRef: r.translatedWithoutRef ?? 0,
+          supersededCalls: r.supersededCalls ?? 0,
           watermark: new Date(r.watermark).toISOString() })
       } catch (e) {
         // The steps before this one are committed (one transaction per tenant per step), and the

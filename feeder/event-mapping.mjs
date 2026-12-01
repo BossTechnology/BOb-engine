@@ -96,8 +96,9 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close',
 //
 // The pbx connector emits ONE event per call (Bzzz nucleo/mapeo.py: the name
 // is business.failed for abandonada and expirada, pbx.llamada.<resultado>
-// otherwise), with the result in pbx.llamada.resultado either way: no call is
-// counted twice.
+// otherwise), with the result in pbx.llamada.resultado either way. But the
+// third party can re-send a call id with another result, so latestPbxCalls()
+// (below) keeps one event per call before translate() sees it.
 //
 // Left out, so 'other': business.failed without a PBX abandonment result (a
 // failed WhatsApp message, an unanswered conversation, the canary;
@@ -172,4 +173,49 @@ export function kindOf(e) {
     case 'queue_abandoned': return 'queue_abandon'
     default: return 'other'
   }
+}
+
+// ── One PBX call, one count ─────────────────────────────────────────────────
+// A Febor PBX call is identified by its correlation_id (the call's linkedid)
+// on its source, and its result travels in pbx.llamada.resultado. The third
+// party can re-send the same call with another result (abandonada, then
+// contestada); counted as events, that call would land in abandoned_in_queue
+// AND resolved. Like Bzzz alerts 23 and 24, the last result to arrive wins.
+//
+// A PBX call event: it carries pbx.llamada.resultado, is not one of
+// NOT_A_CALL_RESULT, and has a correlation_id. Native events and the other
+// Febor sources carry no such attribute and are never touched.
+//
+// "Last to arrive": ingested_at when both events carry it (the Vecinos truth
+// store passes it through), else event_time, else the order of the input.
+export const PBX_RESULT = 'pbx.llamada.resultado'
+export const NOT_A_CALL_RESULT = new Set(['pbx.llamada.transcrita', 'pbx.cola.foto'])
+
+const isPbxCall = (e) => present(e.attributes?.[PBX_RESULT]) &&
+  !NOT_A_CALL_RESULT.has(e.event_name) && present(e.correlation_id)
+
+function arrivedLater(a, b) {   // a, b: { e, i }
+  if (a.e.ingested_at && b.e.ingested_at) {
+    const d = Date.parse(a.e.ingested_at) - Date.parse(b.e.ingested_at)
+    if (d !== 0) return d > 0
+  }
+  const d = Date.parse(a.e.event_time) - Date.parse(b.e.event_time)
+  if (d !== 0) return d > 0
+  return a.i > b.i
+}
+
+// Returns the events in their input order, without the superseded PBX call
+// events, and the superseded ones apart.
+export function latestPbxCalls(events) {
+  const latest = new Map()
+  events.forEach((e, i) => {
+    if (!isPbxCall(e)) return
+    const k = `${e['bzzz.tenant']}\u0000${e.source_key}\u0000${e.correlation_id}`
+    const cur = latest.get(k)
+    if (!cur || arrivedLater({ e, i }, cur)) latest.set(k, { e, i })
+  })
+  const keep = new Set([...latest.values()].map((x) => x.e))
+  const kept = []; const superseded = []
+  for (const e of events) (!isPbxCall(e) || keep.has(e) ? kept : superseded).push(e)
+  return { events: kept, superseded }
 }
