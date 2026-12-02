@@ -5508,3 +5508,20 @@ en un canal con `orga_conversation`, como denominador de las etiquetas ORGA.
 Declararla en Febor, que no tiene clasificador, escribiría `label_missing` en el
 100 % de los turnos. No se propone; los turnos dan liveness y emparejan el
 tiempo de respuesta.
+
+**Revisión independiente de #92 (APTO, con arreglos antes del deploy).**
+- **M1:** más de 24 h no es una medida (`MAX_MEASURED_MS`). Un `espera_s` de 20
+  cifras desbordaba la suma BIGINT y revertía la corrida del tenant.
+- **B1:** la medida se comprueba después de redondear a ms: 0,0001 s es 0 ms y
+  no se escribe.
+- **B2:** el feeder usa `bob.response_ms` y `bob.duration_ms` solo en un evento
+  traducido y solo si son un número finito, positivo y dentro del tope. La
+  traducción pisa siempre las dos claves, así que un valor crudo del conector
+  nunca llega.
+- **M2, propuesto para que Henry lo firme:** el hilo por contacto espera como
+  mucho 24 h (`THREAD_MAX_WAIT_MS`). Un envío contesta los mensajes sin
+  contestar de las 24 h anteriores, desde el más antiguo de ellos; los más
+  viejos se descartan. La cifra depende solo de [envío − 24 h, envío], que las
+  24 h de contexto del feeder siempre leen: la misma ventana da lo mismo en cada
+  recarga. Un «gracias» de ayer sin respuesta ya no infla la espera de hoy. Los
+  turnos nativos no cambian.

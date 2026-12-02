@@ -118,16 +118,22 @@ export const MAPPED_FROM = 'bob.mapped_from'
 // an empty, 0 or malformed value writes nothing (a 0 nobody measured).
 export const MEASURED_RESPONSE_MS = 'bob.response_ms'
 export const MEASURED_DURATION_MS = 'bob.duration_ms'
+// Review of #92: more than 24 h is not a measurement (M1: 20 digits would
+// overflow the BIGINT sum and roll back the tenant's run), and the check is
+// made after rounding (B1: 0.0001 s is 0 ms, not a measurement).
+export const MAX_MEASURED_MS = 86_400_000
+export const validMs = (v) =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= MAX_MEASURED_MS ? v : undefined
 const seconds = (v) => {
   const n = typeof v === 'number' ? v : (typeof v === 'string' && /^[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : NaN)
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : undefined
+  return Number.isFinite(n) ? validMs(Math.round(n * 1000)) : undefined
 }
-const measured = (a) => {
-  const out = {}
-  const r = seconds(a['pbx.espera_s']); if (r !== undefined) out[MEASURED_RESPONSE_MS] = r
-  const d = seconds(a['pbx.conversacion_s']); if (d !== undefined) out[MEASURED_DURATION_MS] = d
-  return out
-}
+// Both keys always set, so a raw bob.response_ms or bob.duration_ms from the
+// connector never survives the translation (B2).
+const measured = (a) => ({
+  [MEASURED_RESPONSE_MS]: seconds(a['pbx.espera_s']),
+  [MEASURED_DURATION_MS]: seconds(a['pbx.conversacion_s']),
+})
 
 // WhatsApp has no conversation id: ycloud correlates each event by its wamid,
 // one per MESSAGE. Both collections carry miembro.id, from the customer's
@@ -137,6 +143,14 @@ const measured = (a) => {
 // event keeps its wamid and pairs with nothing. It is a contact thread, not
 // an invented conversation.
 export const THREAD_FROM = 'bob.correlation_from'
+
+// Review of #92, M2: a contact thread waits at most 24 h. A send answers the
+// unanswered messages of the 24 h before it, from the oldest of them; older
+// ones are dropped. The answer depends only on [send - 24 h, send], which the
+// feeder's default 24 h of context (DEFAULT_CONTEXT_SECONDS) always reads, so
+// every rebuild of a window gives the same figure. Native turns keep their
+// rule (no limit).
+export const THREAD_MAX_WAIT_MS = 86_400_000
 
 const present = (v) => v !== undefined && v !== null && v !== '' && v !== 'null'
 const businessTurn = (row) => ({ event_name: 'turn',

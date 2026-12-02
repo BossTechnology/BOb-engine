@@ -28,7 +28,8 @@
 // feeder holds INSERT there and nothing else: it never creates an actor (Q13).
 
 import {
-  MEMBER_REF, kindOf, translate, latestPbxCalls, MAPPED_FROM, MEASURED_RESPONSE_MS, MEASURED_DURATION_MS, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
+  MEMBER_REF, kindOf, translate, latestPbxCalls, MAPPED_FROM, MEASURED_RESPONSE_MS, MEASURED_DURATION_MS,
+  validMs, THREAD_FROM, THREAD_MAX_WAIT_MS, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
   ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS,
 } from './event-mapping.mjs'
 
@@ -184,8 +185,24 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
 
     // §6.3 · response time: a business turn answering the oldest unanswered
     // customer turn, attributed to the answering actor type, in its bucket.
-    if (kind === 'customer_turn' && conv.waitingSince === null) conv.waitingSince = t
-    if (kind === 'business_turn' && conv.waitingSince !== null) {
+    // A contact thread (THREAD_FROM, the Febor WhatsApp turns) answers only
+    // the messages of the THREAD_MAX_WAIT_MS before the send (review of #92,
+    // M2); native turns keep their rule.
+    const thread = e.attributes?.[THREAD_FROM] !== undefined
+    if (kind === 'customer_turn') {
+      if (thread) (conv.pending ??= []).push(t)
+      else if (conv.waitingSince === null) conv.waitingSince = t
+    }
+    let since = null
+    if (kind === 'business_turn' && thread) {
+      const live = (conv.pending ?? []).filter((p) => p >= t - THREAD_MAX_WAIT_MS && p <= t)
+      if (live.length) since = Math.min(...live)
+      conv.pending = []
+    } else if (kind === 'business_turn' && conv.waitingSince !== null) {
+      since = conv.waitingSince
+      conv.waitingSince = null
+    }
+    if (since !== null) {
       const untyped = e.attributes[MAPPED_FROM] !== undefined && !e.attributes['actor.type']
       if (untyped) { if (inWindow(e)) counts.untypedTurns++ }
       else if (ch.capabilities.includes('response_time')) {
@@ -195,9 +212,8 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
         if (!T.durations.has(k)) {
           T.durations.set(k, { channel: ch, bucket: b, measure: 'response_time', actorType: type, values: [] })
         }
-        T.durations.get(k).values.push(t - conv.waitingSince)
+        T.durations.get(k).values.push(t - since)
       }
-      conv.waitingSince = null
     }
 
     // abandoned_in_queue: degenerate, always `user` (§9.2). Counted like the
@@ -278,7 +294,9 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
       // closes keep their rule.
       const noStart = e.attributes[MAPPED_FROM] !== undefined && conv.firstAt === t
       // The connector measured it itself (PBX: pbx.conversacion_s, Henry 1 Dec).
-      const measuredDuration = e.attributes[MEASURED_DURATION_MS]
+      // Only on a translated event, and only a finite positive ms (review of #92, B2).
+      const translated = e.attributes[MAPPED_FROM] !== undefined
+      const measuredDuration = translated ? validMs(e.attributes[MEASURED_DURATION_MS]) : undefined
       if (measuredDuration !== undefined && ch.capabilities.includes('resolution')) {
         const k = `interaction_duration|user|${ch.channel_id}|${b}`
         if (!T.durations.has(k)) {
@@ -288,7 +306,7 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
       }
       // A response time the connector measured (PBX: pbx.espera_s), for the
       // closing actor's type (human), at the close's bucket.
-      const measuredResponse = e.attributes[MEASURED_RESPONSE_MS]
+      const measuredResponse = translated ? validMs(e.attributes[MEASURED_RESPONSE_MS]) : undefined
       if (measuredResponse !== undefined && type && ch.capabilities.includes('response_time')) {
         const k = `response_time|${type}|${ch.channel_id}|${b}`
         if (!T.durations.has(k)) {

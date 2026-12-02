@@ -509,9 +509,19 @@ describe('WhatsApp sends are human, paired with the customer by contact', () => 
     assert.deepEqual([r[0].n, r[0].sum_ms], [1, 180_000])
   })
 
-  test('two contacts do not answer each other', () => {
-    const { t } = rowsOf([inbound('m:c1', 1), sent('m:c2', 2)])
+  // Review of #92 (B3): one base correlation for both events, so that without
+  // the contact thread they WOULD pair, and the test proves the thread.
+  const same = (events) => events.map((e) => ({ ...e, correlation_id: 'wamid-shared' }))
+
+  test('two contacts do not answer each other, even on one base correlation', () => {
+    const { t } = rowsOf(same([inbound('m:c1', 1), sent('m:c2', 2)]))
     assert.deepEqual(rt(t), [])
+  })
+
+  test('the same contact pairs across two different wamids', () => {
+    const { t } = rowsOf([{ ...inbound('m:c1', 1), correlation_id: 'wamid-a' },
+      { ...sent('m:c1', 3), correlation_id: 'wamid-b' }])
+    assert.equal(rt(t).length, 1)
   })
 
   test('a send with no inbound before it (a campaign) is no response', () => {
@@ -520,7 +530,14 @@ describe('WhatsApp sends are human, paired with the customer by contact', () => 
   })
 
   test('without miembro.id nothing pairs: each message keeps its own wamid', () => {
-    const { t } = rowsOf([inbound(null, 1), sent(null, 2)])
+    // A shared WABA id and distinct wamids: nothing else may stand in for the contact.
+    const a = { ...inbound(null, 1, { 'whatsapp.waba.id': 'waba-demo' }), correlation_id: 'wamid-a' }
+    const b = { ...sent(null, 2), correlation_id: 'wamid-b' }
+    b.attributes = { ...b.attributes, 'whatsapp.waba.id': 'waba-demo' }
+    assert.equal(translate(a).correlation_id, 'wamid-a')
+    assert.equal(translate(b).correlation_id, 'wamid-b')
+    assert.equal(translate(a).attributes[THREAD_FROM], undefined)
+    const { t } = rowsOf([a, b])
     assert.deepEqual(rt(t), [])
   })
 
@@ -535,5 +552,91 @@ describe('WhatsApp sends are human, paired with the customer by contact', () => 
     const { t } = rowsOf([inbound('m:c1', 1),
       ev('ycloud', 'whatsapp.message.updated', { 'whatsapp.estado': 'delivered', 'miembro.id': 'm:c1' }, 2)])
     assert.deepEqual(rt(t), [])
+  })
+})
+
+// Review of #92: M1, B1, B2. A measurement is a positive number of ms after
+// rounding, at most 24 h; anything else is not written. The feeder accepts a
+// measured value only on a translated event, and only a finite positive one.
+describe('the measured times are bounded and validated', () => {
+  const answered = (attrs) => ev('pbx', 'pbx.llamada.contestada',
+    { 'pbx.llamada.resultado': 'contestada', 'pbx.agente.id': AGENT, ...attrs }, 8)
+  const dur = (t, m) => t.proj_durations.filter((r) => r.measure === m && r.n > 0)
+
+  test('M1 · more than 24 h is not a measurement; 20 digits never reach the sum', () => {
+    for (const v of ['99999999999999999999', '86401', '86400.6']) {
+      const { t } = rowsOf([answered({ 'pbx.espera_s': v, 'pbx.conversacion_s': v })])
+      assert.deepEqual(dur(t, 'response_time'), [], v)
+      assert.deepEqual(dur(t, 'interaction_duration'), [], v)
+    }
+    const { t } = rowsOf([answered({ 'pbx.espera_s': '86400', 'pbx.conversacion_s': '86400' })])
+    assert.equal(dur(t, 'response_time')[0].sum_ms, 86_400_000)
+    assert.equal(dur(t, 'interaction_duration')[0].sum_ms, 86_400_000)
+  })
+
+  test('B1 · a value that rounds to 0 ms is not written', () => {
+    const { t } = rowsOf([answered({ 'pbx.espera_s': '0.0001', 'pbx.conversacion_s': '0.0004' })])
+    assert.deepEqual(dur(t, 'response_time'), [])
+    assert.deepEqual(dur(t, 'interaction_duration'), [])
+  })
+
+  test('B2 · a raw bob.response_ms or bob.duration_ms from the connector is never used', () => {
+    for (const bad of ['5000', 'abc', '1e30', 5000, -1]) {
+      // On a translated close without its own measurement...
+      const { t } = rowsOf([answered({ 'bob.response_ms': bad, 'bob.duration_ms': bad })])
+      assert.deepEqual(dur(t, 'response_time'), [], `translated ${bad}`)
+      assert.deepEqual(dur(t, 'interaction_duration'), [], `translated ${bad}`)
+      // ...and on a native close.
+      const native = ev('pbx', 'conversation_close',
+        { outcome: 'resolved', 'actor.type': 'human', 'bob.response_ms': bad, 'bob.duration_ms': bad }, 8)
+      const n2 = rowsOf([native]).t
+      assert.deepEqual(dur(n2, 'response_time'), [], `native ${bad}`)
+      assert.ok(!dur(n2, 'interaction_duration').some((r) => r.sum_ms !== 0 && r.sum_ms === Number(bad)), `native ${bad}`)
+    }
+  })
+})
+
+// Review of #92, M2: the contact thread waits at most 24 h. A send answers
+// the unanswered messages of the 24 h before it, from the oldest of them;
+// older ones are dropped. So a response depends only on [send - 24 h, send],
+// which the feeder's 24 h of context always reads: the same window gives the
+// same answer on every rebuild.
+describe('the contact thread waits at most 24 h, whatever the window', () => {
+  const H = 60
+  const inbound = (member, min) => ev('ycloud', 'whatsapp.inbound_message.received', { 'miembro.id': member }, min)
+  const sent = (member, min) => ev('ycloud', 'whatsapp.estado.sent', { 'whatsapp.estado': 'sent', 'miembro.id': member }, min)
+  const rt = (t) => t.proj_durations.filter((r) => r.measure === 'response_time' && r.n > 0)
+
+  test('a message 25 h old is not answered by today\'s send', () => {
+    const { t } = rowsOf([inbound('m:c9', -25 * H), sent('m:c9', 5)])
+    assert.deepEqual(rt(t), [])
+  })
+
+  test('the wait starts at the oldest message of the last 24 h, not at an older one', () => {
+    const withOld = rowsOf([inbound('m:c9', -30 * H), inbound('m:c9', -10 * H), sent('m:c9', 5)]).t
+    const withoutOld = rowsOf([inbound('m:c9', -10 * H), sent('m:c9', 5)]).t
+    assert.equal(rt(withOld).length, 1)
+    assert.equal(rt(withOld)[0].sum_ms, (10 * H + 5) * 60_000)
+    assert.deepEqual(rt(withOld), rt(withoutOld), 'what lies before send - 24 h changes nothing')
+  })
+
+  test('an unanswered thank-you yesterday does not inflate today\'s answer', () => {
+    const { t } = rowsOf([inbound('m:c9', -25 * H), inbound('m:c9', 10), sent('m:c9', 20)])
+    const r = rt(t)
+    assert.equal(r.length, 1)
+    assert.equal(r[0].sum_ms, 10 * 60_000)
+  })
+
+  test('exactly 24 h still pairs', () => {
+    const { t } = rowsOf([inbound('m:c9', -24 * H + 5), sent('m:c9', 5)])
+    assert.equal(rt(t)[0].sum_ms, 24 * H * 60_000)
+  })
+
+  test('the native turn keeps its rule: no 24 h limit', () => {
+    const c = 'native-conv'
+    const { t } = rowsOf([
+      { ...ev('ycloud', 'turn', { side: 'customer' }, -30 * H), correlation_id: c },
+      { ...ev('ycloud', 'turn', { side: 'business', 'actor.type': 'human' }, 5), correlation_id: c }])
+    assert.equal(rt(t).length, 1)
   })
 })
