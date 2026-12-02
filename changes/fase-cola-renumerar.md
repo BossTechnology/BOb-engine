@@ -1,0 +1,1 @@
+- fix(db+feeder): la foto de la cola pasa a la versión `20261201110000`, que no choca con `release/febor-v2`; el feeder descarta un nombre de cola de más de 128 caracteres en vez de fallar la transacción del tenant.

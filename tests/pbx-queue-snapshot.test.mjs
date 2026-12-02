@@ -123,11 +123,12 @@ describe('the table refuses what is not a snapshot', () => {
 })
 
 describe('bob_queue_state · the latest snapshot of each queue', () => {
-  const state = (orgId, channels, at) => asTenant(db, orgId, async () => (await db.query(
+  // orgId is the org of the caller's claim; pOrg, the org it asks for.
+  const state = (orgId, channels, at, pOrg = orgId) => asTenant(db, orgId, async () => (await db.query(
     `SELECT channel_id, queue_ref, state, reasons, observed_at, waiting, agents_logged_in,
             agents_available, agents_on_call
        FROM bob.bob_queue_state($1, $2::uuid[], $3) ORDER BY queue_ref`,
-    [orgId, channels, at])).rows)
+    [pOrg, channels, at])).rows)
 
   test('fresh: observed, one row per queue, the latest figures, never a total', async () => {
     const rows = await state(TENANT_A, [WHATSAPP_A, VOICE_A], '2026-11-18T14:12:00Z')
@@ -150,9 +151,15 @@ describe('bob_queue_state · the latest snapshot of each queue', () => {
     ])
   })
 
-  test('only the selected channels, and only the caller tenant', async () => {
+  test('only the selected channels', async () => {
     assert.deepEqual(await state(TENANT_A, [VOICE_A], '2026-11-18T14:12:00Z'), [])
-    assert.deepEqual(await state(TENANT_B, [WHATSAPP_A], '2026-11-18T14:12:00Z'), [])
+  })
+
+  // The claim is B's and p_org asks for A: the WHERE on p_org lets A's rows
+  // through, so only RLS can hide them. This is the test of RLS, not the filter.
+  test('only the caller tenant: B asking for A by p_org sees nothing', async () => {
+    assert.equal((await state(TENANT_A, [WHATSAPP_A], '2026-11-18T14:12:00Z', TENANT_A)).length, 2)
+    assert.deepEqual(await state(TENANT_B, [WHATSAPP_A], '2026-11-18T14:12:00Z', TENANT_A), [])
   })
 
   test('runs as its caller, executable by bob_app and authenticated, not by anon', async () => {

@@ -22,6 +22,12 @@
 -- The feeder writes it on a channel that declares `queue` (F-29: the channel
 -- has a queue). FR-20 and bob_available_state do not change.
 -- contract-amendments.md, «La foto de la cola».
+--
+-- Version 20261201110000, not 20261201100000: release/febor-v2 already holds a
+-- 20261201100000 (slice4b_topics_registry), and resto only applies versions
+-- above max(bob.schema_migrations). To undo: DROP FUNCTION bob.bob_queue_state,
+-- DROP TABLE bob.proj_queue_snapshot (its partitions go with it), and recreate
+-- bob.proj_ensure_partition with the eight of 20261118100200 (body unchanged).
 -- ════════════════════════════════════════════════════════════════════════════
 
 BEGIN;

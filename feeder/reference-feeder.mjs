@@ -30,7 +30,7 @@
 import {
   MEMBER_REF, kindOf, translate, latestPbxCalls, MAPPED_FROM, MEASURED_RESPONSE_MS, MEASURED_DURATION_MS,
   validMs, THREAD_FROM, THREAD_MAX_WAIT_MS, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
-  ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS, QUEUE,
+  ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS, QUEUE, queueRef, gauge,
 } from './event-mapping.mjs'
 
 export const DEFAULT_FEEDER_VERSION = 'reference-feeder/0.1'
@@ -235,9 +235,13 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
 
     // PR B · the queue snapshot: per queue and bucket, the latest instant of
     // the bucket stands. A gauge, never summed; no liveness (not a probe).
-    if (kind === 'queue_snapshot' && ch.capabilities.includes('queue')) {
+    // A native queue_snapshot reaches here untranslated: its ref is held to
+    // the CHECK (1 to 128 characters) here too, or the insert would fail the
+    // tenant's whole transaction.
+    const ref = kind === 'queue_snapshot' ? queueRef(e.attributes?.[QUEUE.ref]) : undefined
+    if (ref !== undefined && ch.capabilities.includes('queue')) {
       const b = iso(bucketOf(e.event_time))
-      const k = `${ch.channel_id}|${e.attributes[QUEUE.ref]}|${b}`
+      const k = `${ch.channel_id}|${ref}|${b}`
       const prev = T.queue.get(k)
       if (!prev || t >= prev.t) T.queue.set(k, { channel: ch, bucket: b, t, a: e.attributes })
     }
@@ -455,10 +459,10 @@ function rowsOf(T, watermark) {
     proj_detections: T.detections,
     proj_deliveries: T.deliveries,
     proj_queue_snapshot: [...T.queue.values()].map((r) => ({
-      channel_id: r.channel.channel_id, queue_ref: r.a[QUEUE.ref], bucket_start: r.bucket,
-      observed_at: iso(r.t), waiting: r.a[QUEUE.waiting] ?? null,
-      agents_logged_in: r.a[QUEUE.loggedIn] ?? null, agents_available: r.a[QUEUE.available] ?? null,
-      agents_on_call: r.a[QUEUE.onCall] ?? null, sealed: sealed(r.channel, r.bucket),
+      channel_id: r.channel.channel_id, queue_ref: queueRef(r.a[QUEUE.ref]), bucket_start: r.bucket,
+      observed_at: iso(r.t), waiting: gauge(r.a[QUEUE.waiting]) ?? null,
+      agents_logged_in: gauge(r.a[QUEUE.loggedIn]) ?? null, agents_available: gauge(r.a[QUEUE.available]) ?? null,
+      agents_on_call: gauge(r.a[QUEUE.onCall]) ?? null, sealed: sealed(r.channel, r.bucket),
     })),
   }
 }
