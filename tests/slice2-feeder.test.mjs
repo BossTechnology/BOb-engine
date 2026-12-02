@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   connect, connectAs, loadFixture, loadRoster, loadFeederWorld, asTenant,
-  REPO_ROOT, TENANT_A, TENANT_B,
+  REPO_ROOT, TENANT_A, TENANT_B, contractProjectionNames,
 } from './helpers/db.mjs'
 import { MemoryTruthStore } from '../feeder/memory-truth-store.mjs'
 import { runFeeder, stageMemberRefs, EventTimeConflict } from '../feeder/reference-feeder.mjs'
@@ -75,7 +75,7 @@ async function projections() {
       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE n.nspname = 'bob' AND c.relkind = 'p' AND c.relname LIKE 'proj\\_%'
      ORDER BY 1`)
-  assert.equal(rows.length, 8, 'the eight projections were not found')
+  assert.deepEqual(rows.map((r) => r.name).sort(), contractProjectionNames(), 'the projections of contract §6 were not found')
   return rows
 }
 

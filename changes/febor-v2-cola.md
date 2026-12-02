@@ -1,0 +1,1 @@
+- feat(db): la foto de la cola del PBX en `proj_queue_snapshot` y `bob_queue_state` (versión `20261201110000`), encima de las seis migraciones de la release; el feeder que la escribe sale de main.
