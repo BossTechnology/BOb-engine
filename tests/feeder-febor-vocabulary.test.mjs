@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { project } from '../feeder/reference-feeder.mjs'
-import { translate, kindOf, FEBOR_VOCABULARY, MAPPED_FROM } from '../feeder/event-mapping.mjs'
+import { translate, kindOf, FEBOR_VOCABULARY, MAPPED_FROM, THREAD_FROM } from '../feeder/event-mapping.mjs'
 
 const FROM = '2026-11-18T00:00:00.000Z'
 const TO = '2026-11-18T01:00:00.000Z'
@@ -211,11 +211,17 @@ describe('a translated turn without an actor type', () => {
     const c = `corr-conv-${++n}`
     return [
       { ...ev('ycloud', 'whatsapp.inbound_message.received', { 'miembro.id': 'm:demo-2' }, 1), correlation_id: c },
-      { ...sent, event_time: at(2), correlation_id: c },
+      { ...sent, event_time: at(2), correlation_id: c, attributes: { ...sent.attributes, 'miembro.id': 'm:demo-2' } },
     ]
   }
 
   test('an inbound and a sent in one conversation write no row with a null actor type', () => {
+    // The mechanism stays for a row whose actorType is null (Henry set it to
+    // human on 1 Dec; this checks the guard, not the decision).
+    const rows = FEBOR_VOCABULARY.filter((r) => 'actorType' in r)
+    const saved = rows.map((r) => r.actorType)
+    for (const r of rows) r.actorType = null
+    try {
     for (const s of [SENT, SENT_ES]) {
       const { t, counts } = rowsOf(sameConv(s))
       for (const table of ['proj_metric_counts', 'proj_durations']) {
@@ -223,6 +229,9 @@ describe('a translated turn without an actor type', () => {
       }
       assert.ok(!t.proj_durations.some((r) => r.measure === 'response_time' && r.n > 0))
       assert.equal(counts.untypedTurns, 1)
+    }
+    } finally {
+      rows.forEach((r, i) => { r.actorType = saved[i] })
     }
   })
 
@@ -408,5 +417,123 @@ describe('a PBX call re-sent with another result', () => {
     assert.equal(queueCount(t), 1)
     assert.equal(resolvedCount(t), 1)
     assert.equal(counts.supersededCalls, 0)
+  })
+})
+
+// Henry's decisions of 1 Dec: the PBX wait is the human agent's response time
+// and the conversation length is the interaction duration; every Febor
+// WhatsApp send is a human's. Units, from Bzzz conectores/fuentes/pbx.json and
+// altas/pbx.md: pbx.espera_s and pbx.conversacion_s are seconds (integers, a
+// decimal is accepted). An empty or 0 value is not a measurement.
+describe('the PBX wait and conversation, measured by the connector', () => {
+  const answered = (attrs, min = 8) => ev('pbx', 'pbx.llamada.contestada',
+    { 'pbx.llamada.resultado': 'contestada', 'pbx.agente.id': AGENT, ...attrs }, min)
+  const dur = (t, measure) => t.proj_durations.filter((r) => r.measure === measure && r.n > 0)
+
+  test('espera_s is the response time, human; conversacion_s the interaction duration, user', () => {
+    const { t } = rowsOf([answered({ 'pbx.espera_s': '22', 'pbx.conversacion_s': '320' })])
+    const rt = dur(t, 'response_time')
+    assert.equal(rt.length, 1)
+    assert.deepEqual([rt[0].actor_type, rt[0].n, rt[0].sum_ms, rt[0].channel_id], ['human', 1, 22_000, 'ch-pbx'])
+    const id = dur(t, 'interaction_duration')
+    assert.equal(id.length, 1)
+    assert.deepEqual([id[0].actor_type, id[0].n, id[0].sum_ms], ['user', 1, 320_000])
+  })
+
+  test('a decimal number of seconds is read as such', () => {
+    const { t } = rowsOf([answered({ 'pbx.espera_s': '22.5', 'pbx.conversacion_s': '1.25' })])
+    assert.equal(dur(t, 'response_time')[0].sum_ms, 22_500)
+    assert.equal(dur(t, 'interaction_duration')[0].sum_ms, 1_250)
+  })
+
+  test('an empty, missing, 0 or malformed value writes nothing measured', () => {
+    for (const v of [undefined, '', '0', '0.0', 'null', 'abc', '-3']) {
+      const attrs = v === undefined ? {} : { 'pbx.espera_s': v, 'pbx.conversacion_s': v }
+      const { t } = rowsOf([answered(attrs)])
+      assert.deepEqual(dur(t, 'response_time'), [], String(v))
+      assert.deepEqual(dur(t, 'interaction_duration'), [], String(v))
+    }
+  })
+
+  test('an abandoned call has a wait but no response: no response time', () => {
+    const { t } = rowsOf([ev('pbx', 'business.failed',
+      { 'pbx.llamada.resultado': 'abandonada', 'pbx.espera_s': '40', 'pbx.conversacion_s': '0' }, 8)])
+    assert.deepEqual(dur(t, 'response_time'), [])
+    assert.deepEqual(dur(t, 'interaction_duration'), [])
+  })
+
+  test('without the response_time capability, the wait is not written', () => {
+    const saved = maps.channelByKey.get('febor\u0000pbx')
+    maps.channelByKey.set('febor\u0000pbx', { ...saved, capabilities: ['resolution'] })
+    try {
+      const { t } = rowsOf([answered({ 'pbx.espera_s': '22', 'pbx.conversacion_s': '320' })])
+      assert.deepEqual(dur(t, 'response_time'), [])
+      assert.equal(dur(t, 'interaction_duration').length, 1)
+    } finally {
+      maps.channelByKey.set('febor\u0000pbx', saved)
+    }
+  })
+})
+
+// WhatsApp: ycloud correlates every event by its wamid, one id per MESSAGE
+// (Bzzz conectores/fuentes/ycloud.json, "correlacion": "wamid"), and has no
+// conversation id. Both collections carry miembro.id, from the customer's
+// phone (`from` inbound, `to` on a status). The thread is that contact on
+// that channel: the feeder pairs an inbound and the next send to the same
+// contact. It invents no conversation; without miembro.id nothing pairs.
+describe('WhatsApp sends are human, paired with the customer by contact', () => {
+  const inbound = (member, min, extra = {}) => ev('ycloud', 'whatsapp.inbound_message.received',
+    member ? { 'miembro.id': member, ...extra } : extra, min)
+  const sent = (member, min, name = 'whatsapp.estado.sent') => ev('ycloud', name,
+    member ? { 'whatsapp.estado': 'sent', 'miembro.id': member } : { 'whatsapp.estado': 'sent' }, min)
+  const rt = (t) => t.proj_durations.filter((r) => r.measure === 'response_time' && r.n > 0)
+
+  test('a send is a human business turn', () => {
+    for (const e of [sent('m:c1', 2), sent('m:c1', 2, 'whatsapp.message.updated')]) {
+      assert.equal(translate(e).attributes['actor.type'], 'human', e.event_name)
+    }
+  })
+
+  test('an inbound and the next send to the same contact: one response time, human', () => {
+    const { t, counts } = rowsOf([inbound('m:c1', 1), sent('m:c1', 3)])
+    const r = rt(t)
+    assert.equal(r.length, 1)
+    assert.deepEqual([r[0].actor_type, r[0].n, r[0].sum_ms, r[0].channel_id], ['human', 1, 120_000, 'ch-ycloud'])
+    assert.equal(counts.untypedTurns, 0)
+  })
+
+  test('the oldest unanswered message is the start; a second send answers nothing', () => {
+    const { t } = rowsOf([inbound('m:c1', 1), inbound('m:c1', 2), sent('m:c1', 4), sent('m:c1', 5)])
+    const r = rt(t)
+    assert.equal(r.length, 1)
+    assert.deepEqual([r[0].n, r[0].sum_ms], [1, 180_000])
+  })
+
+  test('two contacts do not answer each other', () => {
+    const { t } = rowsOf([inbound('m:c1', 1), sent('m:c2', 2)])
+    assert.deepEqual(rt(t), [])
+  })
+
+  test('a send with no inbound before it (a campaign) is no response', () => {
+    const { t } = rowsOf([sent('m:c1', 2)])
+    assert.deepEqual(rt(t), [])
+  })
+
+  test('without miembro.id nothing pairs: each message keeps its own wamid', () => {
+    const { t } = rowsOf([inbound(null, 1), sent(null, 2)])
+    assert.deepEqual(rt(t), [])
+  })
+
+  test('the thread replaces the correlation, and the wamid is kept', () => {
+    const e = inbound('m:c1', 1)
+    const tr = translate(e)
+    assert.equal(tr.correlation_id, 'm:c1')
+    assert.equal(tr.attributes[THREAD_FROM], e.correlation_id)
+  })
+
+  test('delivered and read still write nothing', () => {
+    const { t } = rowsOf([inbound('m:c1', 1),
+      ev('ycloud', 'whatsapp.message.updated', { 'whatsapp.estado': 'delivered', 'miembro.id': 'm:c1' }, 2)])
+    assert.deepEqual(rt(t), [])
   })
 })

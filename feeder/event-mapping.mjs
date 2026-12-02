@@ -85,10 +85,13 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close',
 //   whatsapp.message.updated  (sent)      business_turn  the business sent a message; delivered, read
 //                                                        and failed are the same message again: other
 //   whatsapp.estado.sent                  business_turn  the same, under the ycloud mapping's own name
-//                                                        (no actor type: no response time until set)
+//                                                        both sends human (Henry, 1 Dec); WhatsApp turns
+//                                                        pair by contact (miembro.id), see THREAD_FROM
 //   atencion.conversacion.resuelta        close          resolved; human (actor.ref = atencion.asesor.id)
 //                                                        when atencion.ultimo.asesor is present, else asa
-//   pbx.llamada.contestada                close          resolved, human (actor.ref = pbx.agente.id)
+//   pbx.llamada.contestada                close          resolved, human (actor.ref = pbx.agente.id);
+//                                                        pbx.espera_s -> response_time (human),
+//                                                        pbx.conversacion_s -> interaction_duration (user)
 //   business.failed  (pbx.llamada.resultado queue_abandon  abandoned_in_queue, user: the customer called
 //                     = abandonada|expirada)               and nobody answered (Henry, 1 Dec)
 //   pbx.llamada.exitwithkey               queue_abandon  the customer left the queue with a key
@@ -108,22 +111,50 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close',
 // atencion.conversacion.<resultado>, and any WhatsApp status other than sent.
 export const MAPPED_FROM = 'bob.mapped_from'
 
+// Measurements a connector made itself, in ms, carried on a translated close
+// (Henry, 1 Dec: the PBX wait is the human agent's response time, and the
+// conversation length is the interaction duration). The feeder uses them in
+// place of the times it cannot see. Only a positive number is a measurement:
+// an empty, 0 or malformed value writes nothing (a 0 nobody measured).
+export const MEASURED_RESPONSE_MS = 'bob.response_ms'
+export const MEASURED_DURATION_MS = 'bob.duration_ms'
+const seconds = (v) => {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && /^[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : NaN)
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : undefined
+}
+const measured = (a) => {
+  const out = {}
+  const r = seconds(a['pbx.espera_s']); if (r !== undefined) out[MEASURED_RESPONSE_MS] = r
+  const d = seconds(a['pbx.conversacion_s']); if (d !== undefined) out[MEASURED_DURATION_MS] = d
+  return out
+}
+
+// WhatsApp has no conversation id: ycloud correlates each event by its wamid,
+// one per MESSAGE. Both collections carry miembro.id, from the customer's
+// phone. A row with `thread: true` moves the correlation to that contact
+// (the miembro.id itself), so an inbound and the next send to the same contact meet
+// on one channel; the wamid stays in THREAD_FROM. Without miembro.id the
+// event keeps its wamid and pairs with nothing. It is a contact thread, not
+// an invented conversation.
+export const THREAD_FROM = 'bob.correlation_from'
+
 const present = (v) => v !== undefined && v !== null && v !== '' && v !== 'null'
 const businessTurn = (row) => ({ event_name: 'turn',
   attributes: row.actorType ? { side: 'business', 'actor.type': row.actorType } : { side: 'business' } })
 
 export const FEBOR_VOCABULARY = [
-  { name: 'whatsapp.inbound_message.received', kind: 'customer_turn',
+  { name: 'whatsapp.inbound_message.received', kind: 'customer_turn', thread: true,
     to: () => ({ event_name: 'turn', attributes: { side: 'customer' } }) },
-  { name: 'whatsapp.mensaje.recibido', kind: 'customer_turn',
+  { name: 'whatsapp.mensaje.recibido', kind: 'customer_turn', thread: true,
     to: () => ({ event_name: 'turn', attributes: { side: 'customer' } }) },
   // actorType: who sent it. Unknown for WhatsApp (the status does not say IA or
   // advisor), so null: the turn writes no response time and is counted as
   // untypedTurns. Setting 'asa' or 'human' here is the one-line decision.
-  // Henry, 1 Dec: "Sin atribuir por ahora" (unattributed for now).
-  { name: 'whatsapp.message.updated', kind: 'business_turn', when: 'whatsapp.estado = sent', actorType: null,
-    to: (a, row) => a['whatsapp.estado'] === 'sent' ? businessTurn(row) : null },
-  { name: 'whatsapp.estado.sent', kind: 'business_turn', actorType: null,
+  // Henry, 1 Dec, morning: "Sin atribuir por ahora" (null). Changed by Henry
+  // the same afternoon: every Febor WhatsApp send is a human's.
+  { name: 'whatsapp.message.updated', kind: 'business_turn', when: 'whatsapp.estado = sent', actorType: 'human',
+    thread: true, to: (a, row) => a['whatsapp.estado'] === 'sent' ? businessTurn(row) : null },
+  { name: 'whatsapp.estado.sent', kind: 'business_turn', actorType: 'human', thread: true,
     to: (a, row) => businessTurn(row) },
   { name: 'atencion.conversacion.resuelta', kind: 'close',
     to: (a) => present(a['atencion.ultimo.asesor'])
@@ -132,7 +163,7 @@ export const FEBOR_VOCABULARY = [
       : { event_name: 'conversation_close', attributes: { outcome: 'resolved', 'actor.type': 'asa' } } },
   { name: 'pbx.llamada.contestada', kind: 'close',
     to: (a) => ({ event_name: 'conversation_close',
-      attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': a['pbx.agente.id'] } }) },
+      attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': a['pbx.agente.id'], ...measured(a) } }) },
 ]
 const QUEUE_ABANDON = { event_name: 'queue_abandoned', attributes: {} }
 const PBX_ABANDONED = new Set(['abandonada', 'expirada'])
@@ -152,8 +183,12 @@ export function translate(e) {
   const raw = e.attributes ?? {}
   const to = row.to(raw, row)
   if (!to) return e
-  return { ...e, event_name: to.event_name,
-    attributes: { ...raw, ...to.attributes, [MAPPED_FROM]: e.event_name } }
+  const attributes = { ...raw, ...to.attributes, [MAPPED_FROM]: e.event_name }
+  if (row.thread && present(raw[MEMBER_REF])) {
+    return { ...e, event_name: to.event_name, correlation_id: raw[MEMBER_REF],
+      attributes: { ...attributes, [THREAD_FROM]: e.correlation_id } }
+  }
+  return { ...e, event_name: to.event_name, attributes }
 }
 
 export function kindOf(e) {

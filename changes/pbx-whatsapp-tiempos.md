@@ -1,0 +1,1 @@
+- feat(feeder): en Febor, la espera del PBX es el `response_time` humano y la conversación es la `interaction_duration`; los envíos de WhatsApp son humanos y se emparejan con el cliente por contacto (`miembro.id`) para el tiempo de respuesta.

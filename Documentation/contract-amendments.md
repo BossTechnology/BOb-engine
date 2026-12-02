@@ -5469,3 +5469,42 @@ alertas 23 y 24 de Bzzz.
 lectura adelantada). Si el reenvío llega después de que la ventana del primer
 resultado ya se escribió, esa ventana conserva el primer conteo hasta que se
 reconstruya.
+
+## Feeder: tiempos del PBX y de WhatsApp de Febor (1 dic, tarde)
+
+**Decisiones de Henry (1 dic):**
+1. `pbx.espera_s` es el `response_time` del agente humano (`human`) en `pbx-febor`.
+2. `pbx.conversacion_s` alimenta `interaction_duration` (`user`).
+3. Todo envío de WhatsApp de Febor (`ycloud-febor`) se atribuye a `human`; los
+   recibidos son `user`. Esto reemplaza «Sin atribuir por ahora» de la mañana.
+
+**Unidades, del conector** (Bzzz `conectores/fuentes/pbx.json` y
+`altas/pbx.md` §2): `espera_s` y `conversacion_s` son segundos enteros (la
+forma admite decimales); `entrada`, `respuesta` y `fin` son horas unix en
+segundos.
+
+**Cambio.**
+- `pbx.llamada.contestada` lleva lo que midió el conector, en ms:
+  `bob.response_ms` (de `espera_s`) y `bob.duration_ms` (de `conversacion_s`).
+  Solo un número positivo es una medida: vacío, 0 o mal formado no escribe
+  nada. El feeder los usa en el cierre: `response_time` bajo el tipo del cierre
+  (`human`) si el canal declara `response_time`, e `interaction_duration`
+  (`user`) si declara `resolution`, en lugar del tiempo desde el primer evento.
+  Una llamada abandonada tiene espera pero no respuesta: no escribe
+  `response_time`.
+- WhatsApp: los dos nombres de envío pasan a `actorType: 'human'`. El mecanismo
+  de `untypedTurns` sigue para una fila con `actorType: null`.
+- **El hilo de WhatsApp.** ycloud correlaciona cada evento por su `wamid`, uno
+  por mensaje (`ycloud.json`, `"correlacion": "wamid"`), y no trae id de
+  conversación. Los dos tipos de evento llevan `miembro.id`, sacado del teléfono
+  del cliente (`from` en el entrante, `to` en el estado). La traducción mueve la
+  correlación a ese contacto (el propio `miembro.id`) y guarda el `wamid` en
+  `bob.correlation_from`. Así un entrante y el siguiente envío al mismo contacto
+  se emparejan. No se inventa una conversación: es el hilo del contacto en ese
+  canal, y sin `miembro.id` no se empareja nada.
+
+**Lo que no sale, y por qué:** el conteo de turnos de WhatsApp solo se escribe
+en un canal con `orga_conversation`, como denominador de las etiquetas ORGA.
+Declararla en Febor, que no tiene clasificador, escribiría `label_missing` en el
+100 % de los turnos. No se propone; los turnos dan liveness y emparejan el
+tiempo de respuesta.

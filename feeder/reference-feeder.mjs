@@ -28,7 +28,7 @@
 // feeder holds INSERT there and nothing else: it never creates an actor (Q13).
 
 import {
-  MEMBER_REF, kindOf, translate, latestPbxCalls, MAPPED_FROM, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
+  MEMBER_REF, kindOf, translate, latestPbxCalls, MAPPED_FROM, MEASURED_RESPONSE_MS, MEASURED_DURATION_MS, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
   ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS,
 } from './event-mapping.mjs'
 
@@ -277,7 +277,26 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
       // measure from; it writes no duration rather than a 0 ms one. Native
       // closes keep their rule.
       const noStart = e.attributes[MAPPED_FROM] !== undefined && conv.firstAt === t
-      if (ch.capabilities.includes('resolution') && conv.firstAt !== null && !noStart) {
+      // The connector measured it itself (PBX: pbx.conversacion_s, Henry 1 Dec).
+      const measuredDuration = e.attributes[MEASURED_DURATION_MS]
+      if (measuredDuration !== undefined && ch.capabilities.includes('resolution')) {
+        const k = `interaction_duration|user|${ch.channel_id}|${b}`
+        if (!T.durations.has(k)) {
+          T.durations.set(k, { channel: ch, bucket: b, measure: 'interaction_duration', actorType: 'user', values: [] })
+        }
+        T.durations.get(k).values.push(measuredDuration)
+      }
+      // A response time the connector measured (PBX: pbx.espera_s), for the
+      // closing actor's type (human), at the close's bucket.
+      const measuredResponse = e.attributes[MEASURED_RESPONSE_MS]
+      if (measuredResponse !== undefined && type && ch.capabilities.includes('response_time')) {
+        const k = `response_time|${type}|${ch.channel_id}|${b}`
+        if (!T.durations.has(k)) {
+          T.durations.set(k, { channel: ch, bucket: b, measure: 'response_time', actorType: type, values: [] })
+        }
+        T.durations.get(k).values.push(measuredResponse)
+      }
+      if (measuredDuration === undefined && ch.capabilities.includes('resolution') && conv.firstAt !== null && !noStart) {
         const k = `interaction_duration|user|${ch.channel_id}|${b}`
         if (!T.durations.has(k)) {
           T.durations.set(k, { channel: ch, bucket: b, measure: 'interaction_duration', actorType: 'user', values: [] })
