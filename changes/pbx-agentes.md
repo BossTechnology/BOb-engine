@@ -1,0 +1,1 @@
+- fix(feeder): la ref de un agente traducido es `<source_key>:<id>` (contrato §7.2); sin eso ningún agente dado de alta coincidía y `proj_actor_metrics` salía vacío.

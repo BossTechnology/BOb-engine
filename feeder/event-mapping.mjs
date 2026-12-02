@@ -87,9 +87,9 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close',
 //   whatsapp.estado.sent                  business_turn  the same, under the ycloud mapping's own name
 //                                                        both sends human (Henry, 1 Dec); WhatsApp turns
 //                                                        pair by contact (miembro.id), see THREAD_FROM
-//   atencion.conversacion.resuelta        close          resolved; human (actor.ref = atencion.asesor.id)
+//   atencion.conversacion.resuelta        close          resolved; human (actor.ref = <source_key>:atencion.asesor.id)
 //                                                        when atencion.ultimo.asesor is present, else asa
-//   pbx.llamada.contestada                close          resolved, human (actor.ref = pbx.agente.id);
+//   pbx.llamada.contestada                close          resolved, human (actor.ref = <source_key>:pbx.agente.id);
 //                                                        pbx.espera_s -> response_time (human),
 //                                                        pbx.conversacion_s -> interaction_duration (user)
 //   business.failed  (pbx.llamada.resultado queue_abandon  abandoned_in_queue, user: the customer called
@@ -222,6 +222,13 @@ export function translate(e) {
   const to = row.to(raw, row)
   if (!to) return e
   const attributes = { ...raw, ...to.attributes, [MAPPED_FROM]: e.event_name }
+  // §7.2: a human's ref is `<source_key>:<external id>`, the namespace from
+  // the event's own source_key (= channels.source_key), never typed. No id on
+  // the event, no ref: it is counted as translatedWithoutRef.
+  if ('actor.ref' in to.attributes) {
+    const id = to.attributes['actor.ref']
+    attributes['actor.ref'] = present(id) ? `${e.source_key}:${id}` : undefined
+  }
   if (row.thread && present(raw[MEMBER_REF])) {
     return { ...e, event_name: to.event_name, correlation_id: raw[MEMBER_REF],
       attributes: { ...attributes, [THREAD_FROM]: e.correlation_id } }
