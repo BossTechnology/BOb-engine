@@ -5637,3 +5637,24 @@ hacía fallar el INSERT y, con él, la transacción entera del tenant. Ahora el
 feeder descarta esa foto, traducida o nativa, igual que un nombre de más de 128
 caracteres. El mismo hueco puede existir en otras columnas de texto que escribe
 el feeder. Esto solo cierra el de la cola, que era el que señaló la revisión.
+
+### Quién cierra una atención de Febor: `atencion.atiende` (2 dic)
+
+**Por qué.** La entrada del 1 dic atribuye `atencion.conversacion.resuelta` a
+`human` si trae `atencion.ultimo.asesor`, y si no a `asa`. En la caja de Febor
+los 30 cierres traen esa marca y `atencion.asesor.id`, también los que cerró la
+IA, así que los 30 iban a `human` y la IA salía en 0. `atencion.atiende` dice
+quién cerró: `IA` en 24 y `ASESOR` en 6.
+
+**Cambio.** Decide `atencion.atiende`, sin espacios y sin distinguir mayúsculas:
+`IA` → `asa`, sin ref; `ASESOR` → `human`, ref `<source_key>:atencion.asesor.id`.
+Sin `atiende`, o con otro valor, se aplica la regla del 1 dic tal cual. Mapeo
+firmado por Henry el 2 dic. `atencion.paso_a_humano` sigue fuera: 17 cierres lo
+traen y solo 6 los cierra un asesor; falta decidir qué cuenta como escalada.
+
+**Riesgo conocido.** Un valor nuevo de `atiende` (p. ej. `BOT`) cae a la regla
+del 1 dic, que en Febor da `human`. No se avisa todavía.
+
+**En la caja, después del deploy.** Declarar el canal `ycloud-atencion-febor`
+(capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
+recargar la historia.

@@ -1,0 +1,1 @@
+- fix(feeder): en Febor, `atencion.atiende` decide quién cerró una atención (`IA` → asa, `ASESOR` → human con su ref); sin `atiende` sigue la regla de la marca del asesor, que mandaba todos los cierres al asesor.
