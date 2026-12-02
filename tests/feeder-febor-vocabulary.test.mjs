@@ -161,6 +161,40 @@ describe('the projections each name fills', () => {
     assert.equal(counts.routeB, 0)
   })
 
+  // Febor's real shape (2 Dec): every close carries the advisor's id and both
+  // last-reply marks, the AI's closes too. atencion.atiende says who closed it.
+  const febor = (atiende, min) => ev('ycloud-atencion', 'atencion.conversacion.resuelta', {
+    ...(atiende === undefined ? {} : { 'atencion.atiende': atiende }),
+    'atencion.resultado': 'resuelta', 'atencion.asesor.id': ADVISOR,
+    'atencion.ultimo.ia': '2026-11-18 00:01:30', 'atencion.ultimo.asesor': '2026-11-18 00:02:00',
+  }, min)
+
+  test('atencion.atiende decides: IA is asa with no ref, ASESOR is the advisor', () => {
+    const ia = translate(febor('IA', 6)).attributes
+    assert.equal(ia['actor.type'], 'asa')
+    assert.equal(ia['actor.ref'], undefined)
+    const asesor = translate(febor('ASESOR', 7)).attributes
+    assert.equal(asesor['actor.type'], 'human')
+    assert.equal(asesor['actor.ref'], `${CLOSED_BY_ADVISOR.source_key}:${ADVISOR}`)
+    for (const v of [' ia ', 'Ia']) assert.equal(translate(febor(v, 8)).attributes['actor.type'], 'asa', v)
+    assert.equal(translate(febor(' asesor', 8)).attributes['actor.type'], 'human')
+  })
+
+  test('without atencion.atiende, or with another value, the advisor mark still decides', () => {
+    for (const v of [undefined, '', 'OTRO', 42]) {
+      assert.equal(translate(febor(v, 9)).attributes['actor.type'], 'human', String(v))
+    }
+  })
+
+  test('24 closed by the AI and 6 by an advisor count as 24 asa and 6 human', () => {
+    const events = [...Array(24)].map((_, i) => febor('IA', 2 + i)).concat([...Array(6)].map((_, i) => febor('ASESOR', 30 + i)))
+    const { t } = rowsOf(events)
+    const sum = (type) => counted(t, 'resolved').filter((r) => r.actor_type === type).reduce((s, r) => s + r.event_count, 0)
+    assert.equal(sum('asa'), 24)
+    assert.equal(sum('human'), 6)
+    assert.ok(!t.proj_actor_metrics.some((a) => a.metric_id === 'resolved' && a.actor_id !== 'actor-advisor'))
+  })
+
   test('closed by the assistant: resolved under asa', () => {
     const { t } = rowsOf([CLOSED_BY_ASA])
     const r = counted(t, 'resolved')

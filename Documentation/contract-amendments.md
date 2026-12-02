@@ -5375,7 +5375,7 @@ para que Henry lo firme en el PR:
 |---|---|---|
 | `whatsapp.inbound_message.received`, `whatsapp.mensaje.recibido` | customer_turn | escribió un cliente |
 | `whatsapp.message.updated` con `whatsapp.estado = sent`, `whatsapp.estado.sent` | business_turn | la empresa envió; delivered, read y failed son el mismo mensaje: `other` |
-| `atencion.conversacion.resuelta` | close, `resolved` | human (ref `atencion.asesor.id`) si hay `atencion.ultimo.asesor`, si no asa |
+| `atencion.conversacion.resuelta` | close, `resolved` | `atencion.atiende`: IA → asa, ASESOR → human (ref `atencion.asesor.id`); sin `atiende`, human si hay `atencion.ultimo.asesor`, si no asa (Henry, 2 dic) |
 | `pbx.llamada.contestada` | close, `resolved` | human (ref `pbx.agente.id`) |
 
 Fuera: `business.failed` (mezcla llamada perdida, conversación sin respuesta y

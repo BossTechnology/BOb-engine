@@ -87,8 +87,9 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close',
 //   whatsapp.estado.sent                  business_turn  the same, under the ycloud mapping's own name
 //                                                        both sends human (Henry, 1 Dec); WhatsApp turns
 //                                                        pair by contact (miembro.id), see THREAD_FROM
-//   atencion.conversacion.resuelta        close          resolved; human (actor.ref = <source_key>:atencion.asesor.id)
-//                                                        when atencion.ultimo.asesor is present, else asa
+//   atencion.conversacion.resuelta        close          resolved; atencion.atiende IA -> asa, ASESOR -> human
+//                                                        (actor.ref = <source_key>:atencion.asesor.id); without
+//                                                        atiende: human when atencion.ultimo.asesor is present, else asa
 //   pbx.llamada.contestada                close          resolved, human (actor.ref = <source_key>:pbx.agente.id);
 //                                                        pbx.espera_s -> response_time (human),
 //                                                        pbx.conversacion_s -> interaction_duration (user)
@@ -156,6 +157,14 @@ const present = (v) => v !== undefined && v !== null && v !== '' && v !== 'null'
 const businessTurn = (row) => ({ event_name: 'turn',
   attributes: row.actorType ? { side: 'business', 'actor.type': row.actorType } : { side: 'business' } })
 
+// atencion.atiende, trimmed and case-blind: IA is the AI (asa), ASESOR a human.
+export const ATTENDED_BY = { IA: 'asa', ASESOR: 'human' }
+export const attentionActor = (a) => {
+  const v = a['atencion.atiende']
+  const by = typeof v === 'string' ? ATTENDED_BY[v.trim().toUpperCase()] : undefined
+  return by ?? (present(a['atencion.ultimo.asesor']) ? 'human' : 'asa')
+}
+
 export const FEBOR_VOCABULARY = [
   { name: 'whatsapp.inbound_message.received', kind: 'customer_turn', thread: true,
     to: () => ({ event_name: 'turn', attributes: { side: 'customer' } }) },
@@ -170,8 +179,12 @@ export const FEBOR_VOCABULARY = [
     thread: true, to: (a, row) => a['whatsapp.estado'] === 'sent' ? businessTurn(row) : null },
   { name: 'whatsapp.estado.sent', kind: 'business_turn', actorType: 'human', thread: true,
     to: (a, row) => businessTurn(row) },
+  // Who closed it: atencion.atiende (IA or ASESOR) decides (Henry, 2 Dec). In
+  // Febor every close carries atencion.ultimo.asesor and atencion.asesor.id,
+  // also the ones the AI closed, so the mark alone sent all of them to human.
+  // Without atiende, or with another value, the earlier rule stands.
   { name: 'atencion.conversacion.resuelta', kind: 'close',
-    to: (a) => present(a['atencion.ultimo.asesor'])
+    to: (a) => attentionActor(a) === 'human'
       ? { event_name: 'conversation_close',
         attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': a['atencion.asesor.id'] } }
       : { event_name: 'conversation_close', attributes: { outcome: 'resolved', 'actor.type': 'asa' } } },
