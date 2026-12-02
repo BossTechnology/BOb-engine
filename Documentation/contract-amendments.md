@@ -5438,3 +5438,34 @@ canario) no lleva ese atributo y sigue en `other`.
   nativo en el bucket 03:10 de WhatsApp. `abandoned_in_queue` sale de la lista
   de no medidas, y el bucket de solo sonda, que declara `queue`, pasa a leer un
   cero observado.
+
+## Feeder: una llamada del PBX, un conteo (1 dic)
+
+**Hallazgo.** El conector `pbx` emite un evento por llamada, pero el tercero
+puede reenviar el mismo id de llamada (`correlation_id`, el `linkedid`) con
+otro resultado. `project()` contaba eventos, no llamadas: un
+`business.failed` (`abandonada`) seguido de `pbx.llamada.contestada` con el
+mismo id sumaba en `abandoned_in_queue` **y** en `resolved`. La nota "no hay
+doble conteo" de la sección anterior vale para el conector, no para el
+tercero.
+
+**Cambio.** `latestPbxCalls()` (`feeder/event-mapping.mjs`) corre en
+`project()` antes de `translate()` y deja un solo evento por llamada del PBX
+por (tenant, `source_key`, `correlation_id`): el último en llegar, como las
+alertas 23 y 24 de Bzzz.
+
+- Llamada del PBX: un evento con `pbx.llamada.resultado`, que no es
+  `pbx.llamada.transcrita` ni `pbx.cola.foto`, y con `correlation_id`. Los
+  eventos nativos de BOb y las otras fuentes de Febor no llevan ese atributo y
+  no se tocan: dos cierres nativos en una correlación siguen contando dos.
+- "El último en llegar": `ingested_at` cuando los dos eventos lo traen (el
+  truth store de vecinos lo pasa tal cual, puede venir nulo); si no,
+  `event_time`; si empatan, el orden de entrada.
+- Contador nuevo `supersededCalls`: los eventos descartados dentro de la
+  ventana. Lo devuelve `runFeeder` y lo registra `step_done` en
+  `feeder/main.mjs`, como `untypedTurns`.
+
+**Límite.** La deduplicación vale dentro de una lectura (contexto, ventana y
+lectura adelantada). Si el reenvío llega después de que la ventana del primer
+resultado ya se escribió, esa ventana conserva el primer conteo hasta que se
+reconstruya.

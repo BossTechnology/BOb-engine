@@ -28,7 +28,7 @@
 // feeder holds INSERT there and nothing else: it never creates an actor (Q13).
 
 import {
-  MEMBER_REF, kindOf, translate, MAPPED_FROM, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
+  MEMBER_REF, kindOf, translate, latestPbxCalls, MAPPED_FROM, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
   ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS,
 } from './event-mapping.mjs'
 
@@ -139,9 +139,14 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
   // response time (proj_durations.actor_type is NOT NULL). translatedWithoutRef:
   // translated events that brought no actor ref, kept out of route B so its
   // alarm still means "a ref BOb does not map". Native events touch neither.
-  const counts = { routeA: 0, routeB: 0, untypedTurns: 0, translatedWithoutRef: 0 }
+  // supersededCalls: PBX call events dropped because the same call arrived
+  // again later with another result (latestPbxCalls); one call, one count.
+  const counts = { routeA: 0, routeB: 0, untypedTurns: 0, translatedWithoutRef: 0, supersededCalls: 0 }
   const lo = new Date(from).getTime(); const hi = new Date(to).getTime()
   const inWindow = (e) => { const t = new Date(e.event_time).getTime(); return t >= lo && t < hi }
+  const calls = latestPbxCalls(events)
+  for (const e of calls.superseded) if (inWindow(e)) counts.supersededCalls++
+  events = calls.events
   const tenants = new Map()
   const labels = new Map()   // `${org}|${turn_id}` -> label attributes
   const convs = new Map()    // `${org}|${channel}|${correlation_id}` -> conversation
@@ -537,7 +542,8 @@ export async function runFeeder(db, truth, {
     }
   }
   return { unmappedEvents: counts.routeA, unresolvedAgentRefs: counts.routeB,
-    untypedTurns: counts.untypedTurns, translatedWithoutRef: counts.translatedWithoutRef, watermark, written }
+    untypedTurns: counts.untypedTurns, translatedWithoutRef: counts.translatedWithoutRef,
+    supersededCalls: counts.supersededCalls, watermark, written }
 }
 
 // ── P5 Q6 (a) · the member refs it sees, staged for bob_app ────────────────

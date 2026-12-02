@@ -334,3 +334,79 @@ describe('the PBX abandonments, into abandoned_in_queue', () => {
     }
   })
 })
+
+// One call, one count (Henry, 1 Dec). The third party behind the pbx connector
+// can re-send a call id with another result. Like Bzzz alerts 23 and 24, the
+// last result to arrive wins: the feeder keeps one PBX call event per
+// (tenant, source_key, correlation_id) and reports the others as
+// supersededCalls. Native events and the other sources are not touched.
+describe('a PBX call re-sent with another result', () => {
+  const callId = () => `linkedid-demo-${++n}`
+  const pbx = (id, name, resultado, min, extra = {}) => ({
+    ...ev('pbx', name, { 'pbx.llamada.resultado': resultado, 'pbx.agente.id': AGENT, 'pbx.cola': 'servicio' }, min),
+    correlation_id: id, ...extra,
+  })
+  const queueCount = (t) => counted(t, 'abandoned_in_queue').reduce((s, r) => s + r.event_count, 0)
+  const resolvedCount = (t) => counted(t, 'resolved').reduce((s, r) => s + r.event_count, 0)
+
+  test('abandonada then contestada on one id counts once, as the later one', () => {
+    const id = callId()
+    const { t, counts } = rowsOf([pbx(id, 'business.failed', 'abandonada', 7), pbx(id, 'pbx.llamada.contestada', 'contestada', 9)])
+    assert.equal(queueCount(t), 0)
+    assert.equal(resolvedCount(t), 1)
+    assert.equal(counts.supersededCalls, 1)
+  })
+
+  test('ingested_at decides over event_time when the store gives it', () => {
+    const id = callId()
+    const { t, counts } = rowsOf([
+      pbx(id, 'pbx.llamada.contestada', 'contestada', 9, { ingested_at: at(10) }),
+      pbx(id, 'business.failed', 'abandonada', 7, { ingested_at: at(20) }),
+    ])
+    assert.equal(queueCount(t), 1)
+    assert.equal(resolvedCount(t), 0)
+    assert.equal(counts.supersededCalls, 1)
+  })
+
+  test('the same event_time and no ingested_at: the later in input order wins', () => {
+    const id = callId()
+    const { t } = rowsOf([pbx(id, 'pbx.llamada.contestada', 'contestada', 8), pbx(id, 'business.failed', 'abandonada', 8)])
+    assert.equal(queueCount(t), 1)
+    assert.equal(resolvedCount(t), 0)
+  })
+
+  test('two different ids each count once', () => {
+    const { t, counts } = rowsOf([pbx(callId(), 'business.failed', 'abandonada', 7),
+      pbx(callId(), 'pbx.llamada.contestada', 'contestada', 9)])
+    assert.equal(queueCount(t), 1)
+    assert.equal(resolvedCount(t), 1)
+    assert.equal(counts.supersededCalls, 0)
+  })
+
+  test('the transcription and the queue snapshot are not call results and are never dropped', () => {
+    const id = callId()
+    const events = [pbx(id, 'pbx.llamada.contestada', 'contestada', 7),
+      pbx(id, 'pbx.llamada.transcrita', 'contestada', 9), pbx(id, 'pbx.cola.foto', 'contestada', 9)]
+    const { t, counts } = rowsOf(events)
+    assert.equal(resolvedCount(t), 1)
+    assert.equal(counts.supersededCalls, 0)
+  })
+
+  test('native events with a repeated correlation_id are not deduplicated', () => {
+    const c = `corr-native-${++n}`
+    const close = (min) => ({ event_time: at(min), 'bzzz.tenant': 'febor', source_key: 'pbx', correlation_id: c,
+      event_name: 'conversation_close', attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': AGENT } })
+    const { t, counts } = rowsOf([close(7), close(9)])
+    assert.equal(resolvedCount(t), 2)
+    assert.equal(counts.supersededCalls, 0)
+  })
+
+  test('the same id on another source is another call', () => {
+    const id = callId()
+    const other = { ...pbx(id, 'pbx.llamada.contestada', 'contestada', 9), source_key: 'ycloud' }
+    const { t, counts } = rowsOf([pbx(id, 'business.failed', 'abandonada', 7), other])
+    assert.equal(queueCount(t), 1)
+    assert.equal(resolvedCount(t), 1)
+    assert.equal(counts.supersededCalls, 0)
+  })
+})
