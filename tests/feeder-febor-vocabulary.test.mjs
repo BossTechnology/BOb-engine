@@ -760,6 +760,18 @@ describe('pbx.cola.foto, into proj_queue_snapshot', () => {
     assert.deepEqual(snap([foto('\u{1F4DE}'.repeat(128), 6)]).map((r) => [...r.queue_ref].length), [128])
   })
 
+  // Postgres text holds no NUL (22021): a name with one would fail the insert
+  // and the tenant's whole transaction. JSON can carry it, so it is dropped here.
+  test('a queue name with a NUL character is dropped, translated or native', () => {
+    for (const name of ['servicio\u0000', '\u0000', 'ser\u0000vicio']) {
+      assert.deepEqual(snap([foto(name, 6)]), [], JSON.stringify(name))
+      assert.equal(kindOf(translate(foto(name, 6))), 'other', JSON.stringify(name))
+      assert.deepEqual(snap([ev('pbx', 'queue_snapshot', { [QUEUE.ref]: name, [QUEUE.waiting]: 3 }, 6)]), [],
+        `native ${JSON.stringify(name)}`)
+    }
+    assert.deepEqual(snap([foto('servicio', 6)]).map((r) => r.queue_ref), ['servicio'])
+  })
+
   // A connector can also send the native name with no translation in between:
   // the feeder holds it to the same limits before it writes.
   test('a native queue_snapshot is held to the same limits: no ref or over 128 dropped, a bad figure NULL', () => {

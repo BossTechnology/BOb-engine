@@ -1097,8 +1097,9 @@ CREATE TABLE bob.proj_queue_snapshot (
   day of buckets: a queue with no snapshot in the last 24 h does not appear at
   all, not even as `not_observed`.
 - **The queue name.** `queue_ref` is 1 to 128 characters (a CHECK). The feeder
-  drops a snapshot whose name is longer, translated or native, rather than fail
-  the tenant's transaction on the insert.
+  drops a snapshot whose name is longer, or holds a NUL character (Postgres
+  text cannot, 22021), translated or native, rather than fail the tenant's
+  transaction on the insert.
 - **Not FR-20.** The Human «Available» row stays the distinct count of on-shift
   actors. The queue is a row of its own. Feeding «Available» from the snapshot
   would be a change to FR-20, and is not proposed.
