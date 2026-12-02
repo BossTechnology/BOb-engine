@@ -5525,3 +5525,30 @@ tiempo de respuesta.
   24 h de contexto del feeder siempre leen: la misma ventana da lo mismo en cada
   recarga. Un «gracias» de ayer sin respuesta ya no infla la espera de hoy. Los
   turnos nativos no cambian.
+
+## Feeder: los agentes del PBX de Febor, con la ref de §7.2 (1 dic)
+
+**Hallazgo.** El feeder daba unas 120 `unresolvedAgentRefs` al día en Febor y
+`proj_actor_metrics` salía vacío. La traducción de #89 ponía como `actor.ref` el
+id del agente tal cual (`pbx.agente.id`, `atencion.asesor.id`). Pero el contrato
+(§7.2) dice que la ref de un `human` es `<source_key>:<external id>`, con el
+namespace tomado de `channels.source_key`. Con el id sin prefijo, ningún agente
+dado de alta según el contrato podía coincidir.
+
+**Cambio.** `translate()` arma la ref de un humano como `<source_key>:<id>`, con
+el `source_key` del propio evento (= `channels.source_key`), sin namespace
+escrito en el código. Sin id no hay ref, y el evento se cuenta en
+`translatedWithoutRef`.
+
+**El alta no es código.** Un agente se da de alta con datos en la caja: una fila
+en `bob.actors` (`human`, `display_id` = el valor de `agente` como alias, sin
+nombre) y otra en `bob.actor_external_refs` con la ref de arriba. Las escribe
+`bob_app` con el claim de la organización. Henry tiene el script, idempotente y
+probado contra la base local.
+
+**Identidad.** En Bzzz, `pbx.agente.id` es el «id interno» del agente que manda
+el tercero. Pasa en claro si cumple `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`; si no, se
+seudonimiza. Un nombre de una sola palabra también cumple esa forma, y la nota
+D47 de Bzzz dice que nada lo comprueba. Antes del alta, el script cuenta las
+formas de los valores (solo cifras, seudonimizados, con letras en claro) y para
+si hay letras en claro.
