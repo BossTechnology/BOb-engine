@@ -28,8 +28,9 @@ const AGENT = 'agente-07'
 const maps = {
   channelByKey: new Map(['ycloud', 'ycloud-atencion', 'pbx'].map((k) => [`febor\u0000${k}`, chan(k)])),
   actorRows: new Map([
-    [`${ORG}\u0000${ADVISOR}`, [{ actor_id: 'actor-advisor', actor_type: 'human', valid_from: null }]],
-    [`${ORG}\u0000${AGENT}`, [{ actor_id: 'actor-agent', actor_type: 'human', valid_from: null }]],
+    // §7.2: a human ref is `<source_key>:<external id>`, the namespace from the channel.
+    [`${ORG}\u0000ycloud-atencion:${ADVISOR}`, [{ actor_id: 'actor-advisor', actor_type: 'human', valid_from: null }]],
+    [`${ORG}\u0000pbx:${AGENT}`, [{ actor_id: 'actor-agent', actor_type: 'human', valid_from: null }]],
   ]),
 }
 
@@ -111,14 +112,14 @@ describe('the translation table', () => {
     const human = translate(CLOSED_BY_ADVISOR).attributes
     assert.equal(human.outcome, 'resolved')
     assert.equal(human['actor.type'], 'human')
-    assert.equal(human['actor.ref'], ADVISOR)
+    assert.equal(human['actor.ref'], `${CLOSED_BY_ADVISOR.source_key}:${ADVISOR}`)
     const asa = translate(CLOSED_BY_ASA).attributes
     assert.equal(asa.outcome, 'resolved')
     assert.equal(asa['actor.type'], 'asa')
     const call = translate(ANSWERED).attributes
     assert.equal(call.outcome, 'resolved')
     assert.equal(call['actor.type'], 'human')
-    assert.equal(call['actor.ref'], AGENT)
+    assert.equal(call['actor.ref'], `${ANSWERED.source_key}:${AGENT}`)
   })
 
   test('the translated event keeps the raw attributes and says where it came from', () => {
@@ -638,5 +639,49 @@ describe('the contact thread waits at most 24 h, whatever the window', () => {
       { ...ev('ycloud', 'turn', { side: 'customer' }, -30 * H), correlation_id: c },
       { ...ev('ycloud', 'turn', { side: 'business', 'actor.type': 'human' }, 5), correlation_id: c }])
     assert.equal(rt(t).length, 1)
+  })
+})
+
+// PR A · agents. §7.2: an agent's ref is `<source_key>:<external id>`, the
+// namespace discovered from the event's source_key (= channels.source_key),
+// never typed. The translation built a bare id, which no registered agent
+// could ever match. The agent itself is registered in the box (bob_app):
+// bob.actors (human) and bob.actor_external_refs with that ref.
+describe('agent refs follow §7.2: <source_key>:<external id>', () => {
+  const call = (agent, source = 'pbx') => ev(source, 'pbx.llamada.contestada',
+    { 'pbx.llamada.resultado': 'contestada', ...(agent === undefined ? {} : { 'pbx.agente.id': agent }) }, 9)
+
+  test('the namespace is the event\'s own source_key, whatever it is called', () => {
+    assert.equal(translate(call('agente-07')).attributes['actor.ref'], 'pbx:agente-07')
+    assert.equal(translate(call('1001', 'pbx-febor')).attributes['actor.ref'], 'pbx-febor:1001')
+  })
+
+  test('a registered agent gets handled and resolved in proj_actor_metrics', () => {
+    const { t, counts } = rowsOf([call(AGENT)])
+    const mine = t.proj_actor_metrics.filter((a) => a.actor_id === 'actor-agent')
+    assert.deepEqual(mine.map((a) => a.metric_id).sort(), ['handled', 'resolved'])
+    for (const a of mine) assert.deepEqual([a.actor_type, a.identity_rung_at_interaction, a.event_count], ['human', 'not_applicable', 1])
+    assert.equal(counts.routeB, 0)
+  })
+
+  test('an unregistered agent is route B, and the call still counts under human', () => {
+    const { t, counts } = rowsOf([call('agente-99')])
+    assert.equal(counts.routeB, 1)
+    assert.deepEqual(t.proj_actor_metrics.filter((a) => a.metric_id === 'resolved'), [])
+    assert.ok(t.proj_metric_counts.some((r) => r.metric_id === 'resolved' && r.actor_type === 'human' && r.event_count === 1))
+  })
+
+  test('no agent on the call: no ref, no prefix, counted apart', () => {
+    for (const v of [undefined, '', 'null']) {
+      const tr = translate(call(v))
+      assert.equal(tr.attributes['actor.ref'], undefined, String(v))
+    }
+    assert.equal(rowsOf([call(undefined)]).counts.translatedWithoutRef, 1)
+  })
+
+  test('the advisor of an attention follows the same rule', () => {
+    const e = ev('ycloud-atencion', 'atencion.conversacion.resuelta',
+      { 'atencion.asesor.id': 'h:abc', 'atencion.ultimo.asesor': '2026-11-18 00:02:00' }, 9)
+    assert.equal(translate(e).attributes['actor.ref'], 'ycloud-atencion:h:abc')
   })
 })
