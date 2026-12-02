@@ -69,7 +69,7 @@ describe('the translation table', () => {
     assert.ok(Array.isArray(FEBOR_VOCABULARY) && FEBOR_VOCABULARY.length > 0)
     for (const row of FEBOR_VOCABULARY) {
       assert.equal(typeof row.name, 'string')
-      assert.ok(['customer_turn', 'business_turn', 'close', 'queue_abandon'].includes(row.kind), row.name)
+      assert.ok(['customer_turn', 'business_turn', 'close', 'queue_abandon', 'queue_snapshot'].includes(row.kind), row.name)
     }
   })
 
@@ -683,5 +683,76 @@ describe('agent refs follow §7.2: <source_key>:<external id>', () => {
     const e = ev('ycloud-atencion', 'atencion.conversacion.resuelta',
       { 'atencion.asesor.id': 'h:abc', 'atencion.ultimo.asesor': '2026-11-18 00:02:00' }, 9)
     assert.equal(translate(e).attributes['actor.ref'], 'ycloud-atencion:h:abc')
+  })
+})
+
+// ── PR B · the queue snapshot (pbx.cola.foto), into proj_queue_snapshot ──────
+// One snapshot every 5 min per queue: who waits and how many agents are logged
+// in, free or on a call. It lands per queue and per bucket, never summed across
+// queues (the FR-20 defect: one agent in two queues would count twice), on a
+// channel that declares `queue`. Every value is invented.
+describe('pbx.cola.foto, into proj_queue_snapshot', () => {
+  const queueMaps = {
+    channelByKey: new Map([['febor\u0000pbx', { ...chan('pbx'), capabilities: ['queue'] }]]),
+    actorRows: new Map(),
+  }
+  const foto = (queue, min, over = {}) => ev('pbx', 'pbx.cola.foto', {
+    'pbx.central.id': 'central-demo', 'pbx.cola': queue,
+    'pbx.cola.en_espera': '3', 'pbx.agentes.con_sesion': '6',
+    'pbx.agentes.disponibles': '2', 'pbx.agentes.en_llamada': '4', ...over,
+  }, min)
+  const snap = (events, m = queueMaps) =>
+    project(events, m, WATERMARK, { from: FROM, to: TO }).tenants.find((t) => t.orgId === ORG)?.proj_queue_snapshot ?? []
+
+  test('translates to the native queue_snapshot kind, and is not a call', () => {
+    const e = translate(foto('servicio', 1))
+    assert.equal(kindOf(e), 'queue_snapshot')
+    assert.equal(e.attributes[MAPPED_FROM], 'pbx.cola.foto')
+    assert.ok(FEBOR_VOCABULARY.some((r) => r.name === 'pbx.cola.foto' && r.kind === 'queue_snapshot'))
+  })
+
+  test('one row per queue and bucket, with the four figures and the instant', () => {
+    const rows = snap([foto('servicio', 6)])
+    assert.equal(rows.length, 1)
+    assert.deepEqual(rows[0], {
+      channel_id: 'ch-pbx', queue_ref: 'servicio', bucket_start: at(5), observed_at: at(6),
+      waiting: 3, agents_logged_in: 6, agents_available: 2, agents_on_call: 4, sealed: true,
+    })
+  })
+
+  test('two queues at one instant are two rows, never a total', () => {
+    const rows = snap([foto('servicio', 6), foto('ventas', 6, { 'pbx.agentes.disponibles': '5' })])
+    assert.deepEqual(rows.map((r) => [r.queue_ref, r.agents_available]).sort(), [['servicio', 2], ['ventas', 5]])
+  })
+
+  test('two snapshots of one queue in a bucket: the later one stands', () => {
+    const rows = snap([foto('servicio', 7, { 'pbx.cola.en_espera': '9' }), foto('servicio', 6)])
+    assert.equal(rows.length, 1)
+    assert.deepEqual([rows[0].observed_at, rows[0].waiting], [at(7), 9])
+  })
+
+  test('a channel that does not declare queue writes nothing', () => {
+    assert.deepEqual(snap([foto('servicio', 6)], maps), [])
+  })
+
+  test('a figure that is not a whole number >= 0 is absent (NULL), never 0', () => {
+    for (const bad of ['', '-1', '1.5', 'x', null, undefined, '99999999999']) {
+      const [r] = snap([foto('servicio', 6, { 'pbx.agentes.disponibles': bad })])
+      assert.equal(r.agents_available, null, `${bad}`)
+      assert.equal(r.waiting, 3)
+    }
+    const [zero] = snap([foto('servicio', 6, { 'pbx.cola.en_espera': '0' })])
+    assert.equal(zero.waiting, 0)
+  })
+
+  test('without a queue name there is no row', () => {
+    assert.deepEqual(snap([foto('', 6), foto(null, 6)]), [])
+  })
+
+  test('it writes no other projection, and gives no liveness', () => {
+    const t = project([foto('servicio', 6)], queueMaps, WATERMARK, { from: FROM, to: TO }).tenants[0]
+    for (const k of ['proj_metric_counts', 'proj_durations', 'proj_channel_health', 'proj_actor_metrics']) {
+      assert.deepEqual(t[k], [], k)
+    }
   })
 })

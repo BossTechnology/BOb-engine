@@ -30,7 +30,7 @@
 import {
   MEMBER_REF, kindOf, translate, latestPbxCalls, MAPPED_FROM, MEASURED_RESPONSE_MS, MEASURED_DURATION_MS,
   validMs, THREAD_FROM, THREAD_MAX_WAIT_MS, LABEL_STATES, LABEL_FAILURES, CLOSE_METRIC,
-  ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS,
+  ZERO_RULES, ZERO_PRECONDITIONS, MEASURED, TRAFFIC_KINDS, QUEUE,
 } from './event-mapping.mjs'
 
 export const DEFAULT_FEEDER_VERSION = 'reference-feeder/0.1'
@@ -96,7 +96,7 @@ function emptyTenant(orgId) {
   return {
     orgId,
     metric: new Map(), sentiment: new Map(), actor: new Map(),
-    durations: new Map(), health: new Map(), live: new Map(),
+    durations: new Map(), health: new Map(), live: new Map(), queue: new Map(),
     detections: [], deliveries: [],
   }
 }
@@ -231,6 +231,15 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
       if (!T.health.has(k)) T.health.set(k, { channel: ch, bucket: b, uptime: 0, observedSeconds: 0 })
       T.health.get(k).uptime += Number(e.attributes.uptime_seconds ?? 0)
       T.health.get(k).observedSeconds += Number(e.attributes.observed_seconds ?? 0)
+    }
+
+    // PR B · the queue snapshot: per queue and bucket, the latest instant of
+    // the bucket stands. A gauge, never summed; no liveness (not a probe).
+    if (kind === 'queue_snapshot' && ch.capabilities.includes('queue')) {
+      const b = iso(bucketOf(e.event_time))
+      const k = `${ch.channel_id}|${e.attributes[QUEUE.ref]}|${b}`
+      const prev = T.queue.get(k)
+      if (!prev || t >= prev.t) T.queue.set(k, { channel: ch, bucket: b, t, a: e.attributes })
     }
 
     if (kind === 'business_turn' || kind === 'close') {
@@ -445,6 +454,12 @@ function rowsOf(T, watermark) {
     })),
     proj_detections: T.detections,
     proj_deliveries: T.deliveries,
+    proj_queue_snapshot: [...T.queue.values()].map((r) => ({
+      channel_id: r.channel.channel_id, queue_ref: r.a[QUEUE.ref], bucket_start: r.bucket,
+      observed_at: iso(r.t), waiting: r.a[QUEUE.waiting] ?? null,
+      agents_logged_in: r.a[QUEUE.loggedIn] ?? null, agents_available: r.a[QUEUE.available] ?? null,
+      agents_on_call: r.a[QUEUE.onCall] ?? null, sealed: sealed(r.channel, r.bucket),
+    })),
   }
 }
 
@@ -454,6 +469,7 @@ const TIME_COLUMN = {
   proj_durations: 'bucket_start', proj_channel_health: 'bucket_start',
   proj_rum_signals: 'bucket_start', proj_actor_metrics: 'bucket_start',
   proj_detections: 'detected_at', proj_deliveries: 'attempted_at',
+  proj_queue_snapshot: 'bucket_start',
 }
 const EVENT_ID = { proj_detections: 'detection_id', proj_deliveries: 'attempt_id' }
 

@@ -5552,3 +5552,50 @@ seudonimiza. Un nombre de una sola palabra también cumple esa forma, y la nota
 D47 de Bzzz dice que nada lo comprueba. Antes del alta, el script cuenta las
 formas de los valores (solo cifras, seudonimizados, con letras en claro) y para
 si hay letras en claro.
+
+## La foto de la cola: una novena proyección, `proj_queue_snapshot` (1 dic) **[PROPUESTA · la firma Federico]**
+
+**Hallazgo.** El PBX de Febor manda `pbx.cola.foto` cada 5 min por cola, con
+`pbx.cola.en_espera`, `pbx.agentes.con_sesion`, `pbx.agentes.disponibles` y
+`pbx.agentes.en_llamada`. El feeder lo descartaba, y ninguna tabla podía
+guardarlo con honestidad:
+- La fila «Disponibles» Human es FR-20: un conteo **distinto** de actores con un
+  turno vivo en `actor_shifts`. Esa tabla es intención autorada («NOT liveness»,
+  dice su migración) y la escribe la caja, no el feeder.
+- La foto trae conteos por cola, sin identidades. Convertirla en turnos sería
+  inventar actores.
+- Sumar los agentes libres de varias colas es justo el defecto de FR-20: un
+  agente en dos colas cuenta dos veces.
+- Usarla como `uptime_probe` daría liveness, pero no «Disponibles» ni el estado
+  de la cola. Además, varias colas de una misma central en el mismo instante
+  inflarían el uptime.
+
+**Enmienda (contrato §6.9, migración `20261201100000_queue_snapshot.sql`).**
+- **`bob.proj_queue_snapshot`.** Una fila por (canal, cola, bucket de 5 min), con
+  la última foto del bucket. Las cuatro cifras son `INTEGER >= 0` y valen NULL
+  cuando la foto no las trae (PR-10). Lleva `sealed`, procedencia y la CHECK del
+  grano, y el instante cae dentro de su bucket. Tiene particiones, PR-4 y RLS
+  como las otras ocho, y `proj_ensure_partition` acepta ahora nueve.
+- **Son medidores, no conteos.** No se suman entre buckets ni entre colas.
+- **`bob.bob_queue_state(org, channels[], at)`.** INVOKER, bajo RLS, ejecutable
+  por `bob_app` y `authenticated`. Da la última foto de cada cola: `observed` si
+  tiene como mucho 10 min (dos fotos); si es más vieja, `not_observed` con
+  `snapshot_stale` y sin cifras. Una fila por cola, sin total.
+- **El feeder.** `pbx.cola.foto` se traduce a la clase nativa `queue_snapshot`.
+  Se escribe solo en un canal que declara `queue` (F-29: el canal tiene cola).
+  - Una cifra que no sea un entero de 0 a 1 000 000 no se escribe (NULL), nunca
+    cuenta como 0.
+  - Sin nombre de cola no hay fila.
+  - No da liveness ni escribe ceros: no es una sonda.
+- **FR-20 no cambia.** La fila «Disponibles» Human sigue siendo el conteo
+  distinto de actores en turno. La cola es una fila aparte. Que «Disponibles» lea
+  la foto sería un cambio de FR-20, y no se propone.
+
+**Las guardas, sin número (P1 de `docs/slice-4b-topics.md`).** §6 del contrato se
+titula ahora «The projection tables». `contractProjectionNames()`, en
+`tests/helpers/db.mjs`, lee de ahí la lista. Las guardas de `slice2-schema`,
+`slice2-feeder` y `vecinos-feeder` comparan lo que hay en `bob` con esa lista,
+en vez de con un 8 escrito a mano.
+
+**En la caja, después del deploy.** Hay que declarar la capacidad `queue` en el
+canal `pbx-febor`, si no está ya por #90, y recargar la historia.

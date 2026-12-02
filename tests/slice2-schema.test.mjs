@@ -18,6 +18,7 @@ import { resolve, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
   connect, loadFixture, loadRoster, tenantTables, REPO_ROOT, TENANT_A, TENANT_B, DB_URL, USER_A,
+  contractProjectionNames,
 } from './helpers/db.mjs'
 import {
   projectionTables, projectionGrantFindings, structuralFindings, feederStagingTables,
@@ -37,15 +38,6 @@ const CHANNEL_B = 'bbbbbbbb-2222-4000-8000-000000000002'   // Voice, tenant B
 const MONTH = '2026-11-01'
 const BUCKET = '2026-11-18 14:05:00+00'
 
-// The eight names, read from §6 of the contract itself, not copied here: the
-// test and the contract cannot drift apart without this file going red.
-function contractProjectionNames() {
-  const text = readFileSync(resolve(REPO_ROOT, 'docs/contracts/projection-contract.md'), 'utf8')
-  const start = text.indexOf('## 6 · The eight tables')
-  const end = text.indexOf('**Columns:', start)
-  assert.ok(start >= 0 && end > start, 'contract §6 not found where the guard reads it')
-  return [...text.slice(start, end).matchAll(/^- `(proj_[a-z_]+)`$/gm)].map((m) => m[1]).sort()
-}
 
 async function inTx(fn) {
   await db.query('BEGIN')
@@ -102,10 +94,12 @@ async function columns(qualified) {
   return rows
 }
 
-describe('§10 · exactly eight, in schema bob', () => {
-  test('the non-partition projections are the eight names of contract §6', async () => {
+// No count is written here (docs/slice-4b-topics.md P1): the names of §6 are the
+// list, and what is in `bob` must be exactly that list.
+describe('§10 · exactly the projections of contract §6, in schema bob', () => {
+  test('the non-partition projections are the names of contract §6', async () => {
     const named = contractProjectionNames()
-    assert.equal(named.length, 8, `contract §6 lists ${named.length} names, not eight`)
+    assert.ok(named.length >= 8, `contract §6 lists ${named.length} names`)
     const found = (await parents()).map((t) => t.qualified).sort()
     assert.deepEqual(found, named.map((n) => `bob.${n}`))
   })
@@ -171,10 +165,10 @@ describe('§3 · the partition function (H1)', () => {
 
   // H1. Each case must raise, and must leave the catalog as it found it.
   const refused = [
-    ['a partitioned table outside the eight, in bob', async () => {
-      await db.query(`CREATE TABLE bob.proj_ninth (org_id UUID NOT NULL,
+    ['a partitioned table outside the projections, in bob', async () => {
+      await db.query(`CREATE TABLE bob.proj_unlisted (org_id UUID NOT NULL,
         bucket_start TIMESTAMPTZ NOT NULL) PARTITION BY RANGE (bucket_start)`)
-      return ['bob.proj_ninth', MONTH]
+      return ['bob.proj_unlisted', MONTH]
     }],
     ['a same-named table in another schema', async () => {
       await db.query(`CREATE TABLE public.proj_metric_counts (org_id UUID NOT NULL,
@@ -208,7 +202,7 @@ describe('§10 · partitions granted and guarded', () => {
     await inTx(async () => {
       for (const p of await parents()) await ensurePartition(p.qualified)
       const partitions = (await projectionTables(db)).filter((t) => t.is_partition)
-      assert.equal(partitions.length, 8, 'one month of each of the eight')
+      assert.equal(partitions.length, contractProjectionNames().length, 'one month of each projection')
 
       assert.deepEqual(await projectionGrantFindings(db), [])
 
@@ -372,7 +366,7 @@ async function durationReaders() {
     UNION
     SELECT p.oid::regprocedure::text FROM pg_proc p
      WHERE p.prosrc ~ 'proj_durations'
-       -- names the eight to refuse the rest; reads none of them
+       -- names the projections to refuse the rest; reads none of them
        AND p.oid <> 'bob.proj_ensure_partition(regclass, date)'::regprocedure`)
   return rows.map((r) => r.reader)
 }
