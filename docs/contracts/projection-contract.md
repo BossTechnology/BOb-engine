@@ -582,7 +582,7 @@ it is evaluated (§4, O1).
 The em dash in the Slice 7 roster means **off shift** (Relevo task 10), a
 fourth rendering that belongs to the roster rather than to this contract.
 
-## 6 · The eight tables
+## 6 · The projection tables
 
 **Names: Migration Order step 14, with one rename (11 Nov, Q3).**
 
@@ -594,6 +594,7 @@ fourth rendering that belongs to the roster rather than to this contract.
 - `proj_actor_metrics`
 - `proj_detections`
 - `proj_deliveries`
+- `proj_queue_snapshot`
 
 The Migration Order's `proj_response_time` is now `proj_durations`, because a
 table named after one of its two contents is how meaning drifts. Today that is
@@ -1064,6 +1065,37 @@ same condition (§8.7).
 - `outbound_queue` (Handoff Part 4) is not in the migration chain yet, so
   `outbound_id` is not a foreign key in Slice 2.
 - AutoBotz execution is not enabled before Slice 8 (Relevo task 6, 4 Nov).
+
+### 6.9 `proj_queue_snapshot` — a queue's state, per queue (bucket grain) **[PROPOSED · Federico signs, 1 Dec]**
+
+```sql
+CREATE TABLE bob.proj_queue_snapshot (
+  org_id           UUID        NOT NULL,
+  channel_id       UUID        NOT NULL REFERENCES channels(id),
+  queue_ref        TEXT        NOT NULL,     -- the queue, as the PBX names it
+  bucket_start     TIMESTAMPTZ NOT NULL,
+  observed_at      TIMESTAMPTZ NOT NULL,     -- inside its bucket
+  waiting          INTEGER,                  -- NULL: not carried (PR-10)
+  agents_logged_in INTEGER,
+  agents_available INTEGER,
+  agents_on_call   INTEGER,
+  -- sealed + provenance
+  PRIMARY KEY (org_id, channel_id, queue_ref, bucket_start)
+) PARTITION BY RANGE (bucket_start);
+```
+
+- **What it is.** A PBX sends one snapshot per queue every five minutes (Febor:
+  `pbx.cola.foto`). The row keeps the latest snapshot of the bucket. The feeder
+  writes it on a channel that declares `queue` (F-29).
+- **Gauges, never summed.** Not across buckets, and **not across queues**: an
+  agent in two queues is in both snapshots, and a total is the FR-20 defect.
+  `bob.bob_queue_state(org, channels[], at)` returns one row per queue, the
+  latest snapshot at most 10 min old as `observed`, an older one as
+  `not_observed` with `snapshot_stale` and no figures.
+- **Not FR-20.** The Human «Available» row stays the distinct count of on-shift
+  actors. The queue is a row of its own. Feeding «Available» from the snapshot
+  would be a change to FR-20, and is not proposed.
+- **No liveness.** A snapshot is not an uptime probe (§5); it writes no zero.
 
 ## 7 · Correlation, identity and the drill-through
 

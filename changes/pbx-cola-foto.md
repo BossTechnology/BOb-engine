@@ -1,0 +1,1 @@
+- feat(db+feeder): la foto de la cola del PBX (`pbx.cola.foto`) en una novena proyección, `proj_queue_snapshot`, por cola y sin totales, y `bob_queue_state` para leerla. Pendiente de la firma de Federico.

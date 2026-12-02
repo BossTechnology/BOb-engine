@@ -107,7 +107,7 @@ export const TRAFFIC_KINDS = new Set(['customer_turn', 'business_turn', 'close',
 // failed WhatsApp message, an unanswered conversation, the canary;
 // proj_deliveries holds BOb's own outbound attempts, not those),
 // pbx.llamada.busy, .failed and .desconocido (technical or unclear: a question
-// for Henry), pbx.cola.foto, every other pbx.llamada.<resultado> and
+// for Henry), every other pbx.llamada.<resultado> and
 // atencion.conversacion.<resultado>, and any WhatsApp status other than sent.
 export const MAPPED_FROM = 'bob.mapped_from'
 
@@ -180,12 +180,36 @@ export const FEBOR_VOCABULARY = [
       attributes: { outcome: 'resolved', 'actor.type': 'human', 'actor.ref': a['pbx.agente.id'], ...measured(a) } }) },
 ]
 const QUEUE_ABANDON = { event_name: 'queue_abandoned', attributes: {} }
+
+// The native queue snapshot: the queue and four gauges. A gauge is a whole
+// number from 0 to 1 000 000, as a number or its digits; anything else is
+// undefined (written NULL), never 0. Every key is always set, so a raw value
+// of the same name never survives the translation.
+export const QUEUE = {
+  ref: 'queue.ref', waiting: 'queue.waiting', loggedIn: 'queue.agents.logged_in',
+  available: 'queue.agents.available', onCall: 'queue.agents.on_call',
+}
+const MAX_GAUGE = 1_000_000
+const gauge = (v) => {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && /^[0-9]{1,7}$/.test(v) ? Number(v) : NaN)
+  return Number.isInteger(n) && n >= 0 && n <= MAX_GAUGE ? n : undefined
+}
 const PBX_ABANDONED = new Set(['abandonada', 'expirada'])
 FEBOR_VOCABULARY.push(
   { name: 'business.failed', kind: 'queue_abandon', when: 'pbx.llamada.resultado in (abandonada, expirada)',
     to: (a) => PBX_ABANDONED.has(a['pbx.llamada.resultado']) ? QUEUE_ABANDON : null },
   { name: 'pbx.llamada.exitwithkey', kind: 'queue_abandon', to: () => QUEUE_ABANDON },
   { name: 'pbx.llamada.exitempty', kind: 'queue_abandon', to: () => QUEUE_ABANDON },
+  // PR B: one snapshot per queue every 5 min, into proj_queue_snapshot (per
+  // queue, never totalled). No queue name, no snapshot.
+  { name: 'pbx.cola.foto', kind: 'queue_snapshot',
+    to: (a) => present(a['pbx.cola']) ? { event_name: 'queue_snapshot', attributes: {
+      [QUEUE.ref]: String(a['pbx.cola']),
+      [QUEUE.waiting]: gauge(a['pbx.cola.en_espera']),
+      [QUEUE.loggedIn]: gauge(a['pbx.agentes.con_sesion']),
+      [QUEUE.available]: gauge(a['pbx.agentes.disponibles']),
+      [QUEUE.onCall]: gauge(a['pbx.agentes.en_llamada']),
+    } } : null },
 )
 const VOCABULARY = new Map(FEBOR_VOCABULARY.map((r) => [r.name, r]))
 
@@ -220,6 +244,9 @@ export function kindOf(e) {
     // (abandoned_in_queue, §9.2, O3). No connector sends it: translate()
     // produces it from the Febor PBX vocabulary.
     case 'queue_abandoned': return 'queue_abandon'
+    // A queue's state at an instant (proj_queue_snapshot). Produced from the
+    // Febor pbx.cola.foto; attributes: QUEUE.
+    case 'queue_snapshot': return 'queue_snapshot'
     default: return 'other'
   }
 }
