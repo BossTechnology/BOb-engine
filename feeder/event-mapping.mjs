@@ -190,7 +190,16 @@ export const QUEUE = {
   available: 'queue.agents.available', onCall: 'queue.agents.on_call',
 }
 const MAX_GAUGE = 1_000_000
-const gauge = (v) => {
+// The CHECK of proj_queue_snapshot.queue_ref: 1 to 128 characters, counted as
+// length() counts them (code points, not UTF-16 units). A longer name would fail
+// the insert and, with it, the tenant's whole transaction: no snapshot instead.
+const MAX_QUEUE_REF = 128
+export const queueRef = (v) => {
+  if (!present(v) || !(typeof v === 'string' || Number.isFinite(v))) return undefined
+  const s = String(v)
+  return [...s].length <= MAX_QUEUE_REF ? s : undefined
+}
+export const gauge = (v) => {
   const n = typeof v === 'number' ? v : (typeof v === 'string' && /^[0-9]{1,7}$/.test(v) ? Number(v) : NaN)
   return Number.isInteger(n) && n >= 0 && n <= MAX_GAUGE ? n : undefined
 }
@@ -201,10 +210,11 @@ FEBOR_VOCABULARY.push(
   { name: 'pbx.llamada.exitwithkey', kind: 'queue_abandon', to: () => QUEUE_ABANDON },
   { name: 'pbx.llamada.exitempty', kind: 'queue_abandon', to: () => QUEUE_ABANDON },
   // PR B: one snapshot per queue every 5 min, into proj_queue_snapshot (per
-  // queue, never totalled). No queue name, no snapshot.
+  // queue, never totalled). No queue name, or one over 128 characters, no
+  // snapshot.
   { name: 'pbx.cola.foto', kind: 'queue_snapshot',
-    to: (a) => present(a['pbx.cola']) ? { event_name: 'queue_snapshot', attributes: {
-      [QUEUE.ref]: String(a['pbx.cola']),
+    to: (a) => queueRef(a['pbx.cola']) !== undefined ? { event_name: 'queue_snapshot', attributes: {
+      [QUEUE.ref]: queueRef(a['pbx.cola']),
       [QUEUE.waiting]: gauge(a['pbx.cola.en_espera']),
       [QUEUE.loggedIn]: gauge(a['pbx.agentes.con_sesion']),
       [QUEUE.available]: gauge(a['pbx.agentes.disponibles']),

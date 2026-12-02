@@ -5570,7 +5570,7 @@ guardarlo con honestidad:
   de la cola. Además, varias colas de una misma central en el mismo instante
   inflarían el uptime.
 
-**Enmienda (contrato §6.9, migración `20261201100000_queue_snapshot.sql`).**
+**Enmienda (contrato §6.9, migración `20261201110000_queue_snapshot.sql`).**
 - **`bob.proj_queue_snapshot`.** Una fila por (canal, cola, bucket de 5 min), con
   la última foto del bucket. Las cuatro cifras son `INTEGER >= 0` y valen NULL
   cuando la foto no las trae (PR-10). Lleva `sealed`, procedencia y la CHECK del
@@ -5599,3 +5599,33 @@ en vez de con un 8 escrito a mano.
 
 **En la caja, después del deploy.** Hay que declarar la capacidad `queue` en el
 canal `pbx-febor`, si no está ya por #90, y recargar la historia.
+
+### La foto de la cola, renumerada para la caja de Febor, y la revisión de #94 (1 dic)
+
+**Por qué cambia la versión.** `release/febor-v2` trae
+`20261201100000_slice4b_topics_registry.sql`, la misma versión que tenía la foto
+de la cola en #94. La caja de Febor ya aplicó hasta `20261201100200`, y `resto`
+solo descubre versiones mayores que `max(bob.schema_migrations)`. Con la versión
+de #94, la migración ni se descubría ni podía convivir con la de la release.
+Pasa a `20261201110000_queue_snapshot.sql`. El contenido no cambia, salvo la
+cabecera. #94 no corrió en ninguna caja, así que renombrarla no reescribe nada
+aplicado.
+
+**Cómo se deshace.** DROP de `bob.bob_queue_state` y de `bob.proj_queue_snapshot`
+(con sus particiones), y recrear `bob.proj_ensure_partition` con las ocho
+proyecciones de `20261118100200`. Está escrito en la cabecera de la migración.
+
+**Hallazgos de la revisión independiente de #94.**
+- **Medio. Un nombre de cola largo hacía fallar la transacción del tenant.**
+  La CHECK es `length(queue_ref) BETWEEN 1 AND 128`. Ahora el feeder descarta la
+  foto si `pbx.cola` pasa de 128 caracteres, contados como los cuenta `length()`
+  (puntos de código, no unidades UTF-16). Un `queue_snapshot` nativo, que llega
+  sin traducir, pasa por el mismo límite y por la misma validación de cifras
+  antes de escribirse. Un nombre que no es texto ni número tampoco se escribe.
+- **Bajo. La prueba de tenant probaba el filtro, no la RLS.** Ahora llama con el
+  claim de B y `p_org = A`: el `WHERE` deja pasar las filas de A y solo la RLS
+  las oculta.
+- **Bajo. Dos títulos de `tests/feeder-febor-vocabulary.test.mjs` ya no decían
+  lo que comprobaban.** Se reescribieron.
+- **Informativo (§6.9).** Una foto de 10 min o más ya cuenta como vieja. Una
+  cola sin foto en las últimas 24 h no aparece, ni siquiera como `not_observed`.

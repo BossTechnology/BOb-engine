@@ -10,7 +10,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { project } from '../feeder/reference-feeder.mjs'
-import { translate, kindOf, FEBOR_VOCABULARY, MAPPED_FROM, THREAD_FROM } from '../feeder/event-mapping.mjs'
+import { translate, kindOf, FEBOR_VOCABULARY, MAPPED_FROM, THREAD_FROM, QUEUE } from '../feeder/event-mapping.mjs'
 
 const FROM = '2026-11-18T00:00:00.000Z'
 const TO = '2026-11-18T01:00:00.000Z'
@@ -90,7 +90,7 @@ describe('the translation table', () => {
     assert.equal(kindOf(translate(ev('ycloud', 'whatsapp.message.updated', {}))), 'other')
   })
 
-  test('names left out stay other: failures, queue snapshots, other results, unknown names', () => {
+  test('stays other: business.failed with no abandoned result, pbx.cola.foto with no queue, results the table leaves out, unknown names', () => {
     for (const name of ['business.failed', 'pbx.cola.foto', 'pbx.llamada.abandonada', 'pbx.llamada.expirada',
       'pbx.llamada.transcrita', 'atencion.conversacion.sin_respuesta', 'atencion.conversacion.abierta',
       'whatsapp.something.new', 'no.such.event']) {
@@ -184,7 +184,7 @@ describe('the projections each name fills', () => {
     }
   })
 
-  test('an unknown name, a failure or a queue snapshot fills no projection', () => {
+  test('fills no projection: an unknown name, business.failed with no abandoned result, a bare pbx.llamada.abandonada, a snapshot on a channel without queue', () => {
     for (const name of ['no.such.event', 'business.failed', 'pbx.cola.foto', 'pbx.llamada.abandonada']) {
       const { t } = rowsOf([ev('pbx', name, { 'pbx.cola': 'servicio' })])
       for (const [table, rows] of Object.entries(t ?? {})) {
@@ -747,6 +747,27 @@ describe('pbx.cola.foto, into proj_queue_snapshot', () => {
 
   test('without a queue name there is no row', () => {
     assert.deepEqual(snap([foto('', 6), foto(null, 6)]), [])
+  })
+
+  // The CHECK on queue_ref is length 1 to 128. A longer name would fail the
+  // insert, and with it the whole transaction of the tenant: the snapshot is
+  // dropped here instead. The limit counts characters, as length() does.
+  test('a queue name longer than 128 characters is dropped, 128 is kept', () => {
+    assert.deepEqual(snap([foto('c'.repeat(129), 6)]), [])
+    assert.equal(kindOf(translate(foto('c'.repeat(129), 6))), 'other')
+    assert.deepEqual(snap([foto('c'.repeat(128), 6)]).map((r) => r.queue_ref.length), [128])
+    assert.deepEqual(snap([foto('ñ'.repeat(128), 6)]).map((r) => r.queue_ref), ['ñ'.repeat(128)])
+    assert.deepEqual(snap([foto('\u{1F4DE}'.repeat(128), 6)]).map((r) => [...r.queue_ref].length), [128])
+  })
+
+  // A connector can also send the native name with no translation in between:
+  // the feeder holds it to the same limits before it writes.
+  test('a native queue_snapshot is held to the same limits: no ref or over 128 dropped, a bad figure NULL', () => {
+    const native = (ref, over = {}) => ({ ...ev('pbx', 'queue_snapshot', {
+      [QUEUE.ref]: ref, [QUEUE.waiting]: 3, [QUEUE.available]: 2, ...over }, 6) })
+    assert.deepEqual(snap([native('c'.repeat(129)), native(''), native(undefined), native({ x: 1 })]), [])
+    const [r] = snap([native('servicio', { [QUEUE.waiting]: -1, [QUEUE.available]: '2' })])
+    assert.deepEqual([r.queue_ref, r.waiting, r.agents_available], ['servicio', null, 2])
   })
 
   test('it writes no other projection, and gives no liveness', () => {
