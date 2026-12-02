@@ -13,6 +13,17 @@ import { dirname, resolve } from 'node:path'
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = resolve(HERE, '..', '..')
 
+// The projection names, read from §6 of the contract itself, not copied here:
+// the suites and the contract cannot drift apart without going red. No count is
+// written anywhere (docs/slice-4b-topics.md P1): §6 is the list.
+export function contractProjectionNames() {
+  const text = readFileSync(resolve(REPO_ROOT, 'docs/contracts/projection-contract.md'), 'utf8')
+  const start = text.indexOf('## 6 · The projection tables')
+  const end = text.indexOf('**Columns:', start)
+  if (start < 0 || end <= start) throw new Error('contract §6 not found where the guards read it')
+  return [...text.slice(start, end).matchAll(/^- `(proj_[a-z_]+)`$/gm)].map((m) => m[1]).sort()
+}
+
 const CONNECTION =
   process.env.SUPABASE_DB_URL ||
   'postgresql://postgres:postgres@127.0.0.1:54322/postgres'

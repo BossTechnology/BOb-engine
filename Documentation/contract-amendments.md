@@ -5604,3 +5604,90 @@ carries the breakage planted in a rolled-back transaction and must see it.
   layout (owner, search_path, 0 V15 findings). For Henry: one step running
   `tests/slice4b-topics.test.mjs` in that job, connecting as `supabase_admin`
   like the R6 step.
+
+## La foto de la cola: una novena proyección, `proj_queue_snapshot` (1 dic) **[PROPUESTA · la firma Federico]**
+
+**Hallazgo.** El PBX de Febor manda `pbx.cola.foto` cada 5 min por cola, con
+`pbx.cola.en_espera`, `pbx.agentes.con_sesion`, `pbx.agentes.disponibles` y
+`pbx.agentes.en_llamada`. El feeder lo descartaba, y ninguna tabla podía
+guardarlo con honestidad:
+- La fila «Disponibles» Human es FR-20: un conteo **distinto** de actores con un
+  turno vivo en `actor_shifts`. Esa tabla es intención autorada («NOT liveness»,
+  dice su migración) y la escribe la caja, no el feeder.
+- La foto trae conteos por cola, sin identidades. Convertirla en turnos sería
+  inventar actores.
+- Sumar los agentes libres de varias colas es justo el defecto de FR-20: un
+  agente en dos colas cuenta dos veces.
+- Usarla como `uptime_probe` daría liveness, pero no «Disponibles» ni el estado
+  de la cola. Además, varias colas de una misma central en el mismo instante
+  inflarían el uptime.
+
+**Enmienda (contrato §6.9, migración `20261201110000_queue_snapshot.sql`).**
+- **`bob.proj_queue_snapshot`.** Una fila por (canal, cola, bucket de 5 min), con
+  la última foto del bucket. Las cuatro cifras son `INTEGER >= 0` y valen NULL
+  cuando la foto no las trae (PR-10). Lleva `sealed`, procedencia y la CHECK del
+  grano, y el instante cae dentro de su bucket. Tiene particiones, PR-4 y RLS
+  como las otras ocho, y `proj_ensure_partition` acepta ahora nueve.
+- **Son medidores, no conteos.** No se suman entre buckets ni entre colas.
+- **`bob.bob_queue_state(org, channels[], at)`.** INVOKER, bajo RLS, ejecutable
+  por `bob_app` y `authenticated`. Da la última foto de cada cola: `observed` si
+  tiene como mucho 10 min (dos fotos); si es más vieja, `not_observed` con
+  `snapshot_stale` y sin cifras. Una fila por cola, sin total.
+- **El feeder.** `pbx.cola.foto` se traduce a la clase nativa `queue_snapshot`.
+  Se escribe solo en un canal que declara `queue` (F-29: el canal tiene cola).
+  - Una cifra que no sea un entero de 0 a 1 000 000 no se escribe (NULL), nunca
+    cuenta como 0.
+  - Sin nombre de cola no hay fila.
+  - No da liveness ni escribe ceros: no es una sonda.
+- **FR-20 no cambia.** La fila «Disponibles» Human sigue siendo el conteo
+  distinto de actores en turno. La cola es una fila aparte. Que «Disponibles» lea
+  la foto sería un cambio de FR-20, y no se propone.
+
+**Las guardas, sin número (P1 de `docs/slice-4b-topics.md`).** §6 del contrato se
+titula ahora «The projection tables». `contractProjectionNames()`, en
+`tests/helpers/db.mjs`, lee de ahí la lista. Las guardas de `slice2-schema`,
+`slice2-feeder` y `vecinos-feeder` comparan lo que hay en `bob` con esa lista,
+en vez de con un 8 escrito a mano.
+
+**En la caja, después del deploy.** Hay que declarar la capacidad `queue` en el
+canal `pbx-febor`, si no está ya por #90, y recargar la historia.
+
+### La foto de la cola, renumerada para la caja de Febor, y la revisión de #94 (1 dic)
+
+**Por qué cambia la versión.** `release/febor-v2` trae
+`20261201100000_slice4b_topics_registry.sql`, la misma versión que tenía la foto
+de la cola en #94. La caja de Febor ya aplicó hasta `20261201100200`, y `resto`
+solo descubre versiones mayores que `max(bob.schema_migrations)`. Con la versión
+de #94, la migración ni se descubría ni podía convivir con la de la release.
+Pasa a `20261201110000_queue_snapshot.sql`. El contenido no cambia, salvo la
+cabecera. #94 no corrió en ninguna caja, así que renombrarla no reescribe nada
+aplicado.
+
+**Cómo se deshace.** DROP de `bob.bob_queue_state` y de `bob.proj_queue_snapshot`
+(con sus particiones), y recrear `bob.proj_ensure_partition` con las ocho
+proyecciones de `20261118100200`. Está escrito en la cabecera de la migración.
+
+**Hallazgos de la revisión independiente de #94.**
+- **Medio. Un nombre de cola largo hacía fallar la transacción del tenant.**
+  La CHECK es `length(queue_ref) BETWEEN 1 AND 128`. Ahora el feeder descarta la
+  foto si `pbx.cola` pasa de 128 caracteres, contados como los cuenta `length()`
+  (puntos de código, no unidades UTF-16). Un `queue_snapshot` nativo, que llega
+  sin traducir, pasa por el mismo límite y por la misma validación de cifras
+  antes de escribirse. Un nombre que no es texto ni número tampoco se escribe.
+- **Bajo. La prueba de tenant probaba el filtro, no la RLS.** Ahora llama con el
+  claim de B y `p_org = A`: el `WHERE` deja pasar las filas de A y solo la RLS
+  las oculta.
+- **Bajo. Dos títulos de `tests/feeder-febor-vocabulary.test.mjs` ya no decían
+  lo que comprobaban.** Se reescribieron.
+- **Informativo (§6.9).** Una foto de 10 min o más ya cuenta como vieja. Una
+  cola sin foto en las últimas 24 h no aparece, ni siquiera como `not_observed`.
+
+**En `release/febor-v2` (rama `febor-v2-cola`).** La misma migración, con la
+versión `20261201110000`, encima de las seis migraciones de la release, de las
+que la última aplicada en Febor es `20261201100200`. La rama no lleva el feeder:
+el feeder se despliega desde main, como imagen. Por eso
+`tests/pbx-queue-snapshot.test.mjs` escribe aquí las filas como `bob_feeder`,
+con el claim del tenant y `proj_ensure_partition`, en vez de con `runFeeder`.
+Las pruebas de la tabla y de `bob_queue_state` son las de main. Las guardas de
+§6 (`contractProjectionNames`) y los cambios de `slice2-schema`, `slice2-feeder`
+y `vecinos-feeder` son los de #94.
