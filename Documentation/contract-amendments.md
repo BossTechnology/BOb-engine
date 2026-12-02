@@ -5630,6 +5630,14 @@ proyecciones de `20261118100200`. Está escrito en la cabecera de la migración.
 - **Informativo (§6.9).** Una foto de 10 min o más ya cuenta como vieja. Una
   cola sin foto en las últimas 24 h no aparece, ni siquiera como `not_observed`.
 
+**Seguimiento de la revisión de #95: un NUL en el nombre de la cola (2 dic).** El
+texto de Postgres no admite el carácter NUL (error 22021). JSON sí lo admite, así
+que un `pbx.cola` como `"servicio\u0000"` pasaba el límite de 128 caracteres y
+hacía fallar el INSERT y, con él, la transacción entera del tenant. Ahora el
+feeder descarta esa foto, traducida o nativa, igual que un nombre de más de 128
+caracteres. El mismo hueco puede existir en otras columnas de texto que escribe
+el feeder. Esto solo cierra el de la cola, que era el que señaló la revisión.
+
 ### Quién cierra una atención de Febor: `atencion.atiende` (2 dic)
 
 **Por qué.** La entrada del 1 dic atribuye `atencion.conversacion.resuelta` a

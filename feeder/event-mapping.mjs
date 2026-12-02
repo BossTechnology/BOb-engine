@@ -210,6 +210,8 @@ const MAX_QUEUE_REF = 128
 export const queueRef = (v) => {
   if (!present(v) || !(typeof v === 'string' || Number.isFinite(v))) return undefined
   const s = String(v)
+  // Postgres text holds no NUL (22021): it would fail the insert the same way.
+  if (s.includes('\u0000')) return undefined
   return [...s].length <= MAX_QUEUE_REF ? s : undefined
 }
 export const gauge = (v) => {

@@ -1,0 +1,1 @@
+- fix(feeder): un nombre de cola con el carácter NUL descarta la foto, en vez de hacer fallar la transacción del tenant.
