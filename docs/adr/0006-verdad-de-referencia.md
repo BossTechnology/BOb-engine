@@ -22,7 +22,9 @@ definir la verdad de referencia, ninguna de las dos tiene spec.
   contra esa versión, y a `bob` llega solo un conteo por actor, canal y bucket.
 - Sin notas firmadas, `hallucinations` sigue `not_configured`, nunca cero.
 - **Coherencia** es que un actor no se contradiga dentro de la misma
-  conversación. No necesita verdad de referencia y también llega como conteo.
+  conversación. Esto **redefine** la capacidad `coherence` de §9.1, que hoy dice
+  «el texto propio del negocio»: ese significado pasa a ser el de
+  `hallucinations` con notas firmadas. El cambio de §9.1 va a Federico. No necesita verdad de referencia y también llega como conteo.
 - Antes del código va una spec que defina dónde viven las notas, quién las firma
   y cómo se versionan.
 

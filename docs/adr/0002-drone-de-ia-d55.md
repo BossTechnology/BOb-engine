@@ -42,8 +42,10 @@ proveedor a elección del cliente (un banco de pruebas por proveedor).
   después de pasar el banco de pruebas, y **cambiar de versión obliga a correr
   el banco de nuevo**. Si el banco está viejo para el modelo en uso, el
   interruptor se apaga solo.
-- **Qué sale de la caja:** solo chat, redactado, por fuente, con la aceptación
-  escrita del cliente. Lo que vuelve pasa Presidio. **La voz nunca sale.** El
+- **Qué sale de la caja:** de texto de conversaciones, solo chat, redactado,
+  por fuente, con la aceptación escrita del cliente. Además salen, por el mismo
+  camino, la pregunta redactada y los conteos de BObee (ADR 0003) y las notas de
+  conocimiento firmadas que el drone usa para comparar (ADR 0006). Lo que vuelve pasa Presidio. **La voz nunca sale.** El
   interruptor empieza apagado.
 - **Quién consume:** se construye ya, con el interruptor apagado. Una fuente se
   enciende solo cuando hay un supervisor nombrado que la va a usar. La prueba del
@@ -52,14 +54,16 @@ proveedor a elección del cliente (un banco de pruebas por proveedor).
 - **Slice 4 §9, D55-a, b, d y e, como recomienda la spec:**
   - a: el interruptor `sentimiento` vive en el relay, no en `bob`. Apagado, la
     celda ORGA lee `not_configured`, motivo `sentiment_switch_off`, cuando el
-    feeder deja de declarar `orga_conversation` para el canal.
+    canal deja de declarar `orga_conversation`. Esa declaración la escribe
+    `bob_app` en `channel_capabilities` (contrato §9.1), no el feeder.
   - b: el apagado automático cuenta como `classifier_down`, y lo ruidoso es una
     alerta de Slice 5 sobre `classifier_down`. Sin métrica nueva.
   - d: lo que devuelve el proveedor además de la etiqueta no entra en
     `proj_sentiment`; es de Temas (ADR 0005).
   - e: el relay es un segundo productor de las mismas filas ORGA por la ruta de
-    `bob_feeder`. Como el drone no toca Postgres, quien escribe es el lado de la
-    caja, con lo que jala del drone. Sin rol nuevo.
+    `bob_feeder`. **El relay vive en la caja:** empuja el chat redactado al drone,
+    jala las etiquetas y las escribe como `bob_feeder`. El drone no toca
+    Postgres. Sin rol nuevo.
 
 ## Consecuencias
 - Se gana: la base y la web siguen sin internet; la caja tiene una sola salida

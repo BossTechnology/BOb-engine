@@ -26,9 +26,15 @@ Slice 5 construyó umbrales y alertas deterministas (`bob.bob_evaluate`,
   `bob_evaluate`. Las detecciones de Flink entran a `proj_detections` cuando
   Federico las emita, y no bloquean este trabajo.
 - **Programador: un timer de systemd en `/opt/bob`** que llama a
-  `bob_evaluate(org_id)` por organización, con su propio rol. Ningún servicio que
-  corre gana EXECUTE (Slice 5 §9 sigue en pie). Nada de `pg_cron`. El mismo timer
-  queda como el lugar de la retención y de las podas con nombre.
+  `bob_evaluate(org_id)` por organización. Corre con un rol propio, de un solo
+  uso, que es **el único** con EXECUTE sobre `bob_evaluate` (no sobre
+  `bob_evaluate_at`, que mueve el reloj) y sobre las podas con nombre. Ningún
+  servicio de la aplicación (`bob_app`, `bob_feeder`, `bob_ai_ro`,
+  `authenticated`, PUBLIC) gana EXECUTE: Slice 5 §9 sigue en pie para ellos, y
+  su guard se amplía para admitir solo ese rol. El timer **no** usa la
+  credencial del dueño (P5 §3.4): las funciones son SECURITY DEFINER y son ellas
+  las que corren como dueño. Nada de `pg_cron`. El mismo timer queda como el
+  lugar de la retención y de las podas con nombre.
 - **Slice 8, fase 1:** se ejecutan desde el outbox solo las acciones con
   `mutative = false` (avisos, notificaciones). Las mutativas siguen escribiendo
   solo la intención hasta que una persona apruebe: la IA propone y la persona

@@ -19,9 +19,11 @@ La regla del contrato es que las proyecciones guardan conteos, nunca texto.
 
 ## Decisión
 **Opción 1.** Respuestas:
-- **P1:** sin `proj_terms`, el contrato pasa de ocho a diez proyecciones. Se
-  propone a Federico, con el encabezado sin número («## 6 · The projection
-  tables») y guards que comparan nombres, no una constante.
+- **P1:** sin `proj_terms`, Slice 4b añade dos proyecciones, no tres. §6 ya no
+  lleva número en el encabezado y los guards ya comparan nombres, así que solo
+  hay que añadir las dos a §6 (para Federico). Hoy §6 nombra nueve, contando
+  `proj_queue_snapshot`, que está propuesta; con las dos de temas serían once, o
+  diez si la de la cola no se firma.
 - **P2:** `bob.topic_register_proposed`, SECURITY DEFINER, EXECUTE solo para
   `bob_feeder`.
 - **P3:** las `text_rules` de `temas` pasan a `topic_id`; `words` se retira con
@@ -32,7 +34,8 @@ La regla del contrato es que las proyecciones guardan conteos, nunca texto.
   nunca cero.
 - **P5:** `observed` con DEFAULT true; su `false` se define con el productor.
 - **P6:** tres capacidades nuevas, `topics_conversation`, `topics_turn` y
-  `terms` (para Federico).
+  `terms` (para Federico). `terms` queda reservada: sin `proj_terms` en v1,
+  ningún canal la declara.
 - **P7:** plegar acentos con `lower()` y `translate()` en una función IMMUTABLE,
   sin `unaccent`.
 - **P8:** la reconstrucción vuelve a llamar a la función con cada etiqueta.
@@ -44,8 +47,9 @@ La regla del contrato es que las proyecciones guardan conteos, nunca texto.
 - **P11:** no aplica en v1. Se abre otra vez si vuelve `proj_terms`.
 - **P12:** las proyecciones se van con sus particiones a los 13 meses;
   `topic_rejections` se poda a los 13 meses con el timer de `/opt/bob` (ADR
-  0004); la baja de una organización es una función con nombre que corre como
-  dueño. Ningún rol que corre gana DELETE.
+  0004); la baja de una organización es una función con nombre, SECURITY DEFINER
+  del dueño, llamada por el rol del timer o por Henry; nunca con la credencial
+  del dueño. Ningún rol que corre gana DELETE.
 
 ## Consecuencias
 - Se gana: la única cadena de texto en `bob` es una etiqueta corta, redactada y

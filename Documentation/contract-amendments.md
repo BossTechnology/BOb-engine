@@ -5676,13 +5676,14 @@ construido.
 - BObee (ADR 0003): `bob_ai_ro` pasa a LOGIN solo en el PR del servicio, con las
   tres condiciones de P5 §3.3 probadas por un test de base y uno de integración.
 - Anomalías (ADR 0004): `bob_evaluate` lo llama un timer en `/opt/bob`, no
-  `pg_cron`. Slice 8 ejecuta solo `mutative = false`.
+  `pg_cron`, con un rol de un solo uso que es el único con EXECUTE sobre
+  `bob_evaluate` y las podas; el guard de Slice 5 §9 se amplía para admitirlo. Slice 8 ejecuta solo `mutative = false`.
 
 **Cambios de contrato que se proponen a Federico (Slice 4b, ADR 0005):**
-- **§6 pasa de ocho a diez proyecciones** (`topics` no es proyección; las dos de
-  temas de la spec, sin `proj_terms`). El encabezado queda sin número, «## 6 ·
-  The projection tables», y los guards comparan nombres, no una constante.
-  Cuenta junto con `proj_queue_snapshot` (1 dic), si Federico la firma.
+- **§6 gana dos proyecciones de temas, no tres** (sin `proj_terms`; `topics` es
+  configuración, no proyección). El encabezado ya no lleva número y los guards
+  ya comparan nombres, así que basta con nombrarlas en §6. Con
+  `proj_queue_snapshot` (1 dic, propuesta) serían once; sin ella, diez.
 - **`metric_id` nuevo, `topics_analyzed`**, en `proj_metric_counts`: el «analicé
   N» del drone por canal y bucket. Es un cambio de CHECK. Sin ese conteo, un
   bucket sin temas es `pending` o `not_observed`, nunca cero.
@@ -5698,7 +5699,8 @@ construido.
 **Verdad de referencia (ADR 0006).** `hallucinations` se mide contra notas de
 conocimiento firmadas por una persona del cliente (D-29). Sin notas firmadas
 sigue `not_configured`. Coherencia es un conteo de contradicciones dentro de una
-conversación. Necesita su propia spec antes de cualquier cambio de contrato.
+conversación, lo que redefine la capacidad `coherence` de §9.1 («el texto propio
+del negocio»); se propone a Federico. Necesita su propia spec antes de cualquier cambio de contrato.
 
 **Abierto, con dueño Henry:** el riesgo legal de enviar texto de clientes a un
 proveedor extranjero, antes de encender cualquier fuente.
