@@ -304,7 +304,7 @@ describe('bob.claim_viewer_seat · a signed-in account takes a viewer seat, noth
          AND a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner
        ORDER BY 1`)
     assert.deepEqual(rows.map((r) => r.role), ['bob_app'])
-    for (const r of ['anon', 'authenticated', 'service_role', 'bob_feeder', 'bob_ai_ro']) {
+    for (const r of ['anon', 'authenticated', 'service_role', 'bob_feeder', 'bob_ai_ro', 'bob_evaluador']) {
       const { rows: [x] } = await db.query(
         `SELECT has_function_privilege($1, 'bob.claim_viewer_seat(uuid,text)', 'EXECUTE') AS can`, [r])
       assert.equal(x.can, false, `${r} can take a seat`)

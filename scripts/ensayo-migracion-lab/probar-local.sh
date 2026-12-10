@@ -135,7 +135,7 @@ for s in "amanada-no-falla|el push sale distinto de 0" \
          "sin-publicacion|la huella de bob es idéntica" \
          "sin-dependientes|la huella de bob es idéntica" \
          "sin-reconstruir|las proyecciones reconstruidas son las de antes" \
-         "rol-de-mas|box-check: tres roles y no más"; do
+         "rol-de-mas|box-check: cuatro roles y no más"; do
   caso "sabotaje ${s%%|*}" 1 "FALLO ${s#*|}" -- env ENSAYO_P5_SABOTAJE="${s%%|*}" "$ENSAYO" --objetivo local --contenedor "$DB" \
     --red "$RED" --db-host 127.0.0.1 --db-port "$PUERTO" --migrador "$T/migrador.env" --salida "$T/salida" --supabase "$SUPABASE" --ejecutar
   ensayo --deshacer "$(ultima)" > "$T/deshacer.txt" 2>&1 || { echo "✗✗✗  no se pudo deshacer tras ${s%%|*}"; tail -5 "$T/deshacer.txt"; FALLOS=$((FALLOS + 1)); }

@@ -8,7 +8,8 @@
 // It checks, in one READ ONLY transaction that is rolled back:
 //   - one organization per box, and its slug is the box's bzzz.tenant
 //     (P5 §8, objection 3);
-//   - three roles and no more (P5 §6.3);
+//   - four roles and no more (P5 §6.3; the fourth, bob_evaluador, holds only
+//     USAGE on bob and EXECUTE on bob.bob_evaluate(uuid), ADR 0004);
 //   - no egress from the database (P5 §6.3), fail closed: no extension outside
 //     the approved list, no foreign server, no untrusted language but c and
 //     internal. The extensions outside the list are printed;
@@ -28,7 +29,7 @@
 
 import pg from 'pg'
 import {
-  oneOrganizationFindings, threeRolesFindings, egressFindings, egressInstalled,
+  oneOrganizationFindings, bobRolesFindings, egressFindings, egressInstalled,
   stagingRunWarnings, activeUserFindings, restoreCycleFindings,
 } from './box-checks.mjs'
 
@@ -52,7 +53,7 @@ try {
   await client.query('BEGIN TRANSACTION READ ONLY')
   const checks = [
     ['one organization, slug = bzzz.tenant', () => oneOrganizationFindings(client, tenant)],
-    ['three roles, no more', () => threeRolesFindings(client)],
+    ['four roles, no more', () => bobRolesFindings(client)],
     ['no egress from the database', () => egressFindings(client)],
     ['bob restores alone (no dependency back into bob)', () => restoreCycleFindings(client)],
   ]

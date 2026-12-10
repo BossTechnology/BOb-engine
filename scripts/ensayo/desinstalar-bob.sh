@@ -36,8 +36,10 @@
 #       se quita: Postgres lo apunta como concedido por pg_database_owner lo dé quien lo dé, así que no se distingue
 #       del que Bzzz pudiera dar para su propio hook de auth, y quitárselo a Bzzz rompería el login del portal. Se
 #       queda, el guion lo dice, e imprime la orden por si Henry confirma que Bzzz no lo usa;
-#     - los roles bob_app, bob_feeder y bob_ai_ro (la cadena) y bob_migrador (el alta), con su contraseña (B6, B8) y
-#       la fila de ADMIN que Postgres 16+ deja a postgres sobre cada uno.
+#     - los roles bob_app, bob_feeder y bob_ai_ro (la cadena), bob_migrador (el alta) y bob_evaluador (el alta en la
+#       caja, 20261209100000 donde puede crearlo; ADR 0004), con su contraseña (B6, B8) y la fila de ADMIN que
+#       Postgres 16+ deja a postgres sobre cada uno. Los roles se descubren: los CREATE ROLE de las migraciones del
+#       commit instalado, más el migrador.
 #     En auth no hay nada que quitar: la cadena no crea usuarios ni claims (el disparador on_auth_user_created lo crea
 #     20260606120000 y lo quita 20261121130000; si siguiera, el guion lo vería y se pararía), B8 solo da LOGIN, y las
 #     cuentas de BzzzBX con las que se entra en B13 son de Bzzz y se quedan.

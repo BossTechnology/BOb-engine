@@ -16,10 +16,13 @@ $$;
 ALTER ROLE bob_migrador CONNECTION LIMIT 1;
 
 -- bob.conf: ROLES=bob_app:10 bob_feeder:4 bob_ai_ro:pendiente (0 until measured).
+-- bob_evaluador:1 (ADR 0004, Henry 9 Dec): the timer that runs bob_evaluate.
+-- Bzzz's bob.conf gets it in a PR of its own; until then a box lacks it and
+-- migration 20261209100000 stops there (bob_migrador cannot create it).
 DO $$
 DECLARE r record;
 BEGIN
-  FOR r IN SELECT * FROM (VALUES ('bob_app', 10), ('bob_feeder', 4), ('bob_ai_ro', 0)) v(name, lim) LOOP
+  FOR r IN SELECT * FROM (VALUES ('bob_app', 10), ('bob_feeder', 4), ('bob_ai_ro', 0), ('bob_evaluador', 1)) v(name, lim) LOOP
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r.name) THEN
       EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT %s', r.name, r.lim);
     END IF;

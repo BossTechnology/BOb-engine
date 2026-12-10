@@ -542,8 +542,8 @@ ejecutar)
   [ "$SABOTAJE" != rol-de-mas ] || q "CREATE ROLE ensayo_p5_intruso LOGIN; GRANT USAGE ON SCHEMA bob TO ensayo_p5_intruso"
   ev_bloque "box-check, de solo lectura, como el migrador" \
     env BOX_DB_URL="$DB_URL" "$NODE" "$REPO/scripts/box-check.mjs"
-  comprobar "box-check: tres roles y no más" "sí" \
-    "$(grep -qE '^ok +three roles, no more$' "$EV" && echo sí || echo no)"
+  comprobar "box-check: cuatro roles y no más" "sí" \
+    "$(grep -qE '^ok +four roles, no more$' "$EV" && echo sí || echo no)"
   # Fail closed since PR #47: this is red on any box with an extension outside
   # the approved five, on purpose, and so is the run. lab-02's 41/41 of 21 Nov
   # predates it (it checked only pg_net and http), and lab-02's full extension

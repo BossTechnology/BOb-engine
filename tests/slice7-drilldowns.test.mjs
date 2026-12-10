@@ -654,7 +654,7 @@ describe('§7 · every Slice 7 function is invoker, SQL-bodied and granted as Sl
     const roles = (await db.query(`
       SELECT rolname FROM pg_roles WHERE NOT rolsuper AND rolname NOT LIKE 'pg\\_%'`)).rows
       .map((r) => r.rolname)
-    assert.ok(['bob_app', 'authenticated', 'bob_ai_ro', 'bob_feeder', 'anon', 'service_role']
+    assert.ok(['bob_app', 'authenticated', 'bob_ai_ro', 'bob_feeder', 'bob_evaluador', 'anon', 'service_role']
       .every((r) => roles.includes(r)))
     const holders = async (oid) => (await db.query(`
       SELECT r AS rolname FROM unnest($1::text[]) r
@@ -667,7 +667,7 @@ describe('§7 · every Slice 7 function is invoker, SQL-bodied and granted as Sl
       const got = await holders(f.oid)
       assert.deepEqual(got.filter((r) => !['postgres'].includes(r)),
         reference.filter((r) => !['postgres'].includes(r)), f.proname)
-      for (const r of ['bob_ai_ro', 'bob_feeder', 'anon', 'service_role']) {
+      for (const r of ['bob_ai_ro', 'bob_feeder', 'bob_evaluador', 'anon', 'service_role']) {
         assert.ok(!got.includes(r), `${r} can execute ${f.proname}`)
       }
     }
