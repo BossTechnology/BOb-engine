@@ -5672,7 +5672,7 @@ ninguna migración ni test todavía. Dos hallazgos (F-64 a F-72 ya están en `ma
   marcadas como mutativas) y en la transición (se niega `drained`), y
   `bob_app` deja de poder cambiar `autobotz.mutative`. Cambiar `mutative`
   devuelve el binding a `unverified`, como RS-32 ya hace con `type`,
-  `reference` y `binding`. `bob_app` y `authenticated` pierden EXECUTE sobre
+  `reference` y `binding`. Todos los roles salvo el dueño (`service_role` incluido) pierden EXECUTE sobre
   `bob_autobotz_record_verification`, porque si no la aplicación podría
   declarar, verificar y drenar por su cuenta: verificar pasa a ser del dueño
   (A12). Todo antes de que exista transmisor (§7).

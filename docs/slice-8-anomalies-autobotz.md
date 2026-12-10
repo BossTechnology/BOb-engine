@@ -359,9 +359,14 @@ waits for a person.
   (its new version in `bob`, F-51). That is not enough while the application
   can verify: `public.bob_autobotz_record_verification(uuid, boolean, text)`
   is SECURITY DEFINER and `bob_app` and `authenticated` hold EXECUTE on it, so
-  the application could declare, verify and drain on its own. **So both lose
-  EXECUTE on it**, and the migration checks `has_function_privilege` and
-  raises if either keeps it. Verifying becomes the owner's, by provisioning,
+  the application could declare, verify and drain on its own. `service_role`
+  holds it too, from Supabase's default privileges in `public`, as it held the
+  drain until F-47. **So every role but the owner loses EXECUTE on it**, and
+  the migration discovers the holders from the function's ACL (not a list)
+  and raises if anyone but the owner keeps it. The tests that verify as
+  `bob_app` today (`verifyOk` in `tests/slice6-registries-outbox.test.mjs`,
+  and `tests/slice5-thresholds.test.mjs`) move to verifying as the owner, test
+  first. Verifying becomes the owner's, by provisioning,
   as `scripts/provision-user.mjs` is for users. Only a verified binding drains
   (§7.3): what reaches a transmitter is what a person verified, ruling
   included. Consumer check: the Verify button in Bob-New calls this function
@@ -512,9 +517,9 @@ against a sabotage.
 32c. Changing `mutative` of a verified binding as the owner sends it to
     `unverified` (as RS-32 already does for `type`, `reference` and
     `binding`), and its `queued` intentions stop draining.
-32e. `bob_app` and `authenticated` cannot execute
-    `bob_autobotz_record_verification`, and the migration raises if either
-    still can (sabotaged by a grant from another grantor).
+32e. No role but the owner executes `bob_autobotz_record_verification`
+    (discovered from its ACL; `service_role` included), and the migration
+    raises if one still can (sabotaged by a grant from another grantor).
 32d. The migration raises if, after its REVOKE, either role still holds UPDATE
     on `autobotz.mutative` (sabotaged by a grant from another grantor).
 33. A disabled, stale or unverified binding's `queued` intention is not
