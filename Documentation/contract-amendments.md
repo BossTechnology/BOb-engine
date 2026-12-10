@@ -5658,3 +5658,63 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 **En la caja, después del deploy.** Declarar el canal `ycloud-atencion-febor`
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
+
+## ADR 0007 · the fragment guard (9 dic)
+
+**Por qué.** La ADR 0007 (firmada por Henry el 7 dic) hace obligatorios los
+fragmentos: cada PR que cambia algo trae su `changes/<rama>.md` de una línea, y
+un guard de CI falla si falta. Hasta aquí nada lo exigía.
+
+**Qué exige** (`scripts/changes-fragment-check.mjs`, paso «Every change brings
+its changes/ fragment (ADR 0007)» del job «Contracts, schema and naming», que ya
+es obligatorio en la rama protegida):
+
+- En `pull_request`, el diff va de la base de fusión al head del PR
+  (`base...head`, sin renombres). Si está vacío, no hace falta fragmento.
+- Si cambia algo, el PR añade exactamente un `changes/*.md` nuevo, directo bajo
+  `changes/`, de una línea y no vacío. Las líneas en blanco cuentan como líneas;
+  un salto de línea final (LF o CRLF) no. Se lee del commit head, no del disco.
+- Editar o borrar un fragmento existente no cuenta como traer uno. La liberación
+  que los junta en `CHANGELOG.md` también trae el suyo: la ADR no la exceptúa.
+- No exige que el nombre sea el de la rama: `fase-febor-atencion-atiende-v2`
+  trajo `febor-atencion-atiende.md`, y una rama con `/` no da un nombre de
+  fichero. Si Henry lo quiere estricto, es una línea más.
+
+**Decidido aquí, para que Henry lo confirme:**
+
+- **Push a `main`** (o cualquier evento que no sea `pull_request`): el paso dice
+  «fragment not checked on push» y pasa. No hay PR contra el que comparar, y lo
+  que llega a `main` pasó por un PR que lo comprobó.
+- **Dependabot**: sin excepción, porque la ADR no nombra ninguna. Hoy el repo no
+  tiene `dependabot.yml`; si se activa, sus PR salen en rojo hasta que alguien
+  les añada el fragmento (o Henry decide eximirlos).
+- Un `pull_request` sin `BASE_SHA` o `HEAD_SHA`, con un sha que git no resuelve,
+  o sin `GITHUB_EVENT_NAME`, sale en rojo: un guard que no puede mirar no pasa.
+
+**Para que no quede huérfano.** `tests/changes-fragment.test.mjs` corre en el
+mismo job; `ci-coverage` exige su paso (quitarlo lo pone en rojo, visto). El
+checkout del job pasa a `fetch-depth: 0` para tener la base de fusión.
+
+### Verified by sabotage
+
+En local, cada mutación del guard por separado, con el test:
+
+| Sabotage | Seen red |
+|---|---|
+| Un PR sin fragmento pasa | 6 tests |
+| El fragmento vacío pasa | 8 tests |
+| Dos fragmentos pasan | 2 tests |
+| Un fragmento de dos líneas pasa | 2 tests |
+| Un `.md` en una subcarpeta de `changes/` cuenta | 1 test |
+| Un fragmento editado (M) cuenta como nuevo | 2 tests |
+| Diff `base..head` en vez de `base...head` | «a release on main after the fork» (la primera versión del test no lo veía; se añadió ese caso) |
+| El fragmento se lee del disco y no del head | 4 tests |
+| Un `pull_request` sin shas pasa | 1 test |
+| Sin `GITHUB_EVENT_NAME` pasa | 1 test |
+| Dependabot exento | 1 test |
+| Quitar el paso del test de `ci.yml` | `ci-coverage` |
+
+En el CI de este mismo PR, un commit por sabotaje:
+
+| Sabotage | Seen red |
+|---|---|

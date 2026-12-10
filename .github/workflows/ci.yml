@@ -96,16 +96,31 @@ jobs:
     name: Contracts, schema and naming
     runs-on: ubuntu-latest
     steps:
+      # The whole history: the fragment check diffs the PR from its merge base.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: pnpm
+      # ADR 0007: a PR that changes something adds exactly one changes/*.md of
+      # one line. First, so a missing fragment is red in seconds. On a push to
+      # main it says it was not checked and passes. Rules and sabotages:
+      # Documentation/contract-amendments.md, «ADR 0007 · the fragment guard».
+      - name: Every change brings its changes/ fragment (ADR 0007)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/changes-fragment-check.mjs
       - uses: supabase/setup-cli@v2
         with:
           version: ${{ env.SUPABASE_CLI_VERSION }}
       - run: pnpm install --frozen-lockfile
+      # Before the stack: it needs node, git and pg's helpers, not the database.
+      - name: The fragment guard · one new changes/*.md of one line, seen red without it, empty, or doubled
+        run: node --test --test-concurrency=1 tests/changes-fragment.test.mjs
       - run: supabase start
       - run: supabase db reset --no-seed
       - name: SR-1, SR-2, PR-9, R-01 to R-03, BR-3, D-16
