@@ -693,7 +693,25 @@ describe('§7 · every Slice 7 function is invoker, SQL-bodied and granted as Sl
         const sql = `SELECT * FROM bob.${f.proname}(${types.map((t, i) => `$${i + 1}::${t}`).join(', ')})`
         const asB = await readAs(TENANT_B, sql, argsFor(f, TENANT_B, B_CHANNELS, VOICE_B))
         own += asB.length
-        const crossed = await readAs(TENANT_A, sql, argsFor(f, TENANT_B, B_CHANNELS, VOICE_B))
+        // No rows, or a refusal of the organization (22023, as
+        // bob_available_state and bob_cell_row_total do, M-4): neither hands
+        // tenant B's rows to tenant A. Any other error is a failure.
+        // Inline rather than readAs: its RESET ROLE would mask the refusal.
+        await db.query('SAVEPOINT crossed')
+        let crossed
+        try {
+          await db.query('SET LOCAL ROLE bob_app')
+          await db.query(`SELECT set_config('request.jwt.claims', $1, true)`,
+            [JSON.stringify({ org_id: TENANT_A })])
+          crossed = (await db.query(sql, argsFor(f, TENANT_B, B_CHANNELS, VOICE_B))).rows
+          await db.query('RESET ROLE')
+          await db.query('RELEASE SAVEPOINT crossed')
+        } catch (e) {
+          await db.query('ROLLBACK TO SAVEPOINT crossed')
+          assert.equal(e.code, '22023', `${f.proname} failed for tenant A: ${e.message}`)
+          assert.match(e.message, /needs an organization the caller can see/, f.proname)
+          crossed = []
+        }
         assert.deepEqual(crossed, [], `${f.proname} returned tenant B's rows to tenant A`)
       }
       assert.ok(own > 0, 'no function returned a row for its own tenant: the test is vacuous')
