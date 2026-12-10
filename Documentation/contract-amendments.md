@@ -5659,6 +5659,47 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
 
+## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-82 y F-83 van a Federico]**
+
+Dos specs nuevas, solo documentos, sobre las ADR 0002 y 0003 (PR #100):
+`docs/bobee-inference.md` y `docs/slice-4-sentiment-producer.md`. No se
+construye nada. Los hallazgos se numeran desde F-80 para no chocar con las specs
+abiertas el 9 dic (el más alto en las ramas es F-72).
+
+- **F-80 · La base no rechaza por su lado un claim singular ni uno de sesión.**
+  `bob.bob_ai_cell_state()` lee `auth.jwt()`, que prefiere `request.jwt.claim`
+  y acepta un claim fijado con `set_config(…, false)` en una transacción
+  anterior. La prueba de base que pide la ADR 0003 no puede pasar sin un cambio
+  en la base. Propuesta: `bob.ai_org()` (solo el plural, singular vacío y un
+  sello de la transacción en curso) en una migración del PR que trae el servicio; el LOGIN
+  de `bob_ai_ro` es un paso de aprovisionamiento aparte. `docs/bobee-inference.md` §6.
+- **F-81 · Un relay en su propio contenedor sería un segundo lector de
+  `feeder.env`** (P5 §4). Propuesta: el relay corre dentro de `bob-feeder`.
+  `docs/slice-4-sentiment-producer.md` §3.
+- **F-82 · Nada define de dónde lee la caja el texto del chat.** Hace falta un
+  endpoint de `bzzz-vecinos` que no existe. Es de Federico.
+  `docs/slice-4-sentiment-producer.md` SQ-2.
+- **F-83 · El ORGA de chat no se reconstruye desde `bzzz-vecinos`**, porque las
+  etiquetas vienen del drone. Propuesta: `bob.orga_labels`, un libro de
+  etiquetas sin texto, del que se reconstruye `proj_sentiment`. Es una enmienda
+  al contrato (§6.2 y la regla de reconstrucción).
+  `docs/slice-4-sentiment-producer.md` §6.
+- **F-84 · `bob-feeder` gana una salida a internet** hacia su drone, contra
+  D77 y P5 §5.2. Propuesta: limitada por el cortafuegos del host. Lo mismo
+  aplica al servicio de inferencia, que P5 no ubicaba.
+  `docs/slice-4-sentiment-producer.md` SQ-10.
+- **Revisión del PR #102 (9 dic), aplicada en el mismo PR.** El LOGIN de
+  `bob_ai_ro` sale de la migración a un paso de aprovisionamiento: `bob_migrador`
+  es `NOCREATEROLE` y la cadena se aplica entera (desvío de la letra de la ADR
+  0003, no de su intención). El helper de R6 tiene que fijar el sello. BS-1 se
+  ve fallar por la lectura de vuelta del servicio. El apagado automático escribe
+  `classifier_down` sin pedir texto. `label_missing` negativo es
+  `accounting_gap`. Las versiones del modelo se acotan con un CHECK.
+- **Corrección de texto, sin número.** `docs/slice-4-sentiment.md` §9 D55-a dice
+  que el alimentador declara el apagado quitando `orga_conversation`. La ADR
+  0002 lo corrige: la capacidad la escribe `bob_app`. La spec del productor
+  sigue a la ADR; la del Slice 4 no se reescribe.
+
 ## Decisiones de los módulos de IA: D55, BObee, anomalías, temas, verdad de referencia (7 dic) **[las de contrato, PROPUESTA · la firma Federico]**
 
 **Por qué.** Henry firmó el 7 dic las decisiones que bloqueaban sentimiento,
