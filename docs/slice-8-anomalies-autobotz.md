@@ -58,10 +58,11 @@ takes another option, the section that cites it changes.
   `bob` in `20261118100000`, scoped in `20261121100100`). Columns: `metric_id`,
   `rule_type` (`known`, `unknown_critical`, `unknown_warning`), `name` (NOT
   NULL, DEFAULT `''`), `condition` (`contains`, `frequency`, `pattern`),
-  `keywords`, `freq_threshold`, `scope_kind`, `scope_ref`. It is a tenant table
+  `keywords`, `freq_threshold`, `scope_kind`, `scope_ref`; `rule_type` is
+  NOT NULL with its CHECK. It is a tenant table
   and the tenancy suite already covers it. **Nothing in this repository reads
   it**, and none of its columns describes a baseline. `condition = 'contains'`
-  with `keywords` is what `text_rules` does. Finding F-65 (§10).
+  with `keywords` is what `text_rules` does. Finding F-81 (§10).
 - **`response_rules.anomaly_rule_id` exists** (FK, ON DELETE CASCADE). A
   response can already hang from an anomaly rule; nothing fires it.
 - **`proj_detections` exists** (`20261118100200`), partitioned by
@@ -71,8 +72,13 @@ takes another option, the section that cites it changes.
   with `requires_approval` to `awaiting_approval`; any other binding, mutative
   or not, is written `queued`, and `public.bob_outbox_drain()` returns it. With
   the stub drainer that executes nothing. With a real transmitter in its place
-  it would execute a mutative action that no person approved. Finding F-64
-  (§10). Phase 1 closes it before any transmitter exists.
+  it would execute a mutative action that no person approved. Finding F-80
+  (§10). Phase 1 closes it before any transmitter exists. (Admission already
+  writes `suppressed`, with its reason, for a disabled, unverified, failed or
+  stale binding and for a limit: Slice 5 §8.)
+- **`bob_app` and `authenticated` can UPDATE `autobotz.mutative`.** They hold
+  UPDATE on every column but `verify_*` (`20261121100100`). Phase 1 cannot
+  rest on the binding's current ruling while the application can flip it (§7).
 - **`bob_evaluate(org)`** is SECURITY DEFINER, takes the organization
   explicitly, holds `pg_advisory_xact_lock` per organization (F-55), and only
   `bob_evaluador` executes it (PR #101). Its guard discovers every
@@ -108,9 +114,11 @@ there. New columns, all with CHECKs:
   `hallucinations` with no ground truth is still `not_configured` and never
   evaluated (§4.1).
 - **The legacy columns** (`rule_type`, `condition`, `keywords`,
-  `freq_threshold`) stay, nullable, and nothing reads them. Their comments say
+  `freq_threshold`) stay and nothing reads them. `rule_type` loses its NOT
+  NULL in the same migration (its CHECK stays), so a new rule does not invent
+  one. Their comments say
   so. Dropping them is a later migration, after the consumer check in Bob-New
-  (F-65).
+  (F-81).
 - **`bob.bob_effective_anomaly_durations(rule)`** returns the three effective
   durations, as `bob_effective_durations` does for a threshold.
 - **On `response_rules`**, a response that hangs from an anomaly rule has
@@ -124,7 +132,10 @@ there. New columns, all with CHECKs:
 
 The baseline of a subject at bucket *b* is the multiset of `value` from
 `bob_cell_state` for the same `(channel_id, metric, actor_type)` with:
-- `state = 'observed' AND NOT provisional`. Nothing else enters: not
+- `state = 'observed' AND NOT provisional AND NOT reasons @> '{actor_not_present}'`.
+  The last clause matters: `bob_cell_state` returns an actor type absent from
+  the channel's mix as `observed` with value 0 (`20261128110100`), a declared
+  zero, not an observation. Nothing else enters: not
   `not_observed`, not `pending`, not `not_configured`, not `not_applicable`,
   not `off_shift`. **An absent cell is not a zero and does not enter the
   baseline as one.** It does not count toward `min_baseline_n` either.
@@ -189,7 +200,8 @@ its reason unless the rule says what distance matters (A4).
 
 **The subject is (anomaly rule, channel, actor_type)**, as Slice 5 S5. The
 rule's scope filters which channels and actor types it reaches.
-`subject_key = 'anomaly:' || rule_id || ':' || channel_id || ':' || actor_type`.
+`subject_key = 'anomaly:' || rule_id || ':' || channel_id || ':' || coalesce(actor_type, '')`,
+with Slice 5's coalesce, so an aggregate row does not get a NULL key.
 The prefix keeps it apart from a threshold's key in every output that mixes
 the two (§5).
 
@@ -237,8 +249,9 @@ table rather than a nullable `threshold_id` on the existing one: Slice 5's
 NOT NULL and FK stay as they are, and the tenancy suite discovers the new
 table with no new code.
 
-**What an anomaly alert carries.** `alert_log` gains `anomaly_rule_id` (FK on
-`(org_id, anomaly_rule_id)`, ON DELETE SET NULL, as `threshold_id`),
+**What an anomaly alert carries.** `alert_log` gains `anomaly_rule_id` (a plain FK to
+`bob.anomaly_rules (id)`, ON DELETE SET NULL, exactly as `threshold_id`; a
+composite one with SET NULL would null `org_id`, which is NOT NULL),
 `baseline_median`, `baseline_mad`, `baseline_n`, `score`. `alert_type` gains
 `'anomaly'`. `recovery` and `escalation` are reused. CHECKs:
 `alert_type = 'anomaly'` requires `anomaly_rule_id`; no row names both a
@@ -257,10 +270,13 @@ discovers it with no change.
 `bob.bob_evaluate(org)` keeps its signature and its grant. Its body becomes:
 
 ```sql
-SELECT * FROM bob.bob_evaluate_at(p_org, clock_timestamp())
+WITH t AS (SELECT clock_timestamp() AS at)
+SELECT e.* FROM t, LATERAL bob.bob_evaluate_at(p_org, t.at) e
 UNION ALL
-SELECT * FROM bob.bob_evaluate_anomalies_at(p_org, clock_timestamp());
+SELECT a.* FROM t, LATERAL bob.bob_evaluate_anomalies_at(p_org, t.at) a;
 ```
+
+One instant for both halves, read once.
 
 with the anomaly rows in the same columns: `threshold_id` NULL, the rule in
 `subject_key` (§4.1). `CREATE OR REPLACE` with an identical return type keeps
@@ -268,16 +284,18 @@ the EXECUTE that `bob_evaluador` holds, so the box, the timer unit and
 `evaluar-bob.sh` do not change (A5).
 
 - **One transaction, one lock.** Both run in the statement the timer issues
-  (`psql -1`). The advisory lock of F-55 moves from `bob_evaluate_at` to a
-  helper both call first, so the anomaly pass is serialized per organization
-  too. Two timers, or a timer and a manual call, cannot both fire.
+  (`psql -1`). `bob_evaluate_anomalies_at` takes the same transaction lock
+  with the same key, `hashtextextended('bob_evaluate ' || org, 0)` (F-55), as
+  its first statement. `bob_evaluate_at` is not rewritten and no helper is
+  added: a helper outside the `bob_evaluate*` names would escape PR #101's
+  guard and could be born executable by PUBLIC, letting anyone hold the lock.
 - **A failure in one half fails both.** No half-evaluated cycle is committed;
   the next tick retries from `last_bucket_evaluated`, which is idempotent.
 - **Cost.** A pass computes, per subject, the baseline of each bucket it
   judges: up to 288 buckets in a 24 h catch-up, each over up to 14 days of
   cells. The function reads `bob_cell_state` once for the whole window per
-  subject and slides over it in memory, not once per bucket. A test bounds a
-  catch-up pass on the fixture (§9, test 25). A materialized baseline is v1.1
+  subject and slides over it in memory, not once per bucket. A test bounds the
+  number of reads, not the wall clock (§9, test 25). A materialized baseline is v1.1
   if the box shows it is needed.
 
 ## 6 · Flink's detections (A6)
@@ -289,7 +307,9 @@ cycle; unnamed patterns are Flink's and arrive in `proj_detections`**.
   `bob_evaluate_anomalies_at` nor `bob_anomaly_status` depends on it.
 - **When the feeder writes detections**, they are shown, not evaluated, in
   phase 1: `bob.bob_detections(org, channels[], from, to)`, invoker, under RLS,
-  returns them beside the cycle's alerts with `source = 'flink'`. No
+  returns them beside the cycle's alerts with `source = 'flink'`. A detection
+  with `channel_id` NULL is organization-wide and is returned for any channel
+  filter. No
   `alert_log` row, no response, no intention (A6). A detection has no rule to
   hang a response from, and `rule_id` is absent from §6.7 by design.
 - **Absent is not "none".** A frame with no evidence that the detection source
@@ -317,17 +337,26 @@ waits for a person.
 - **The intention records the ruling it was admitted under**: a new column
   `outbound_queue.mutative boolean NOT NULL`, set by admission from the
   binding, never by the writer. A later change to the binding does not rewrite
-  history.
+  history. It is added `DEFAULT true` and the default is then dropped, so every
+  intention that existed before the migration counts as mutative: a backfill
+  by UPDATE is refused by the transition trigger, and `false` would launder
+  F-80's rows.
+- **The ruling is not the application's to change.** `bob_app` and
+  `authenticated` lose UPDATE on `autobotz.mutative` (the column grant of
+  `20261121100100` is rebuilt without it, as with `verify_*`). Changing a
+  binding's ruling is the owner's, by migration or provisioning, like
+  verification.
 - `requires_approval` keeps its meaning for a non-mutative binding: it waits
   too.
 
 ### 7.2 At the transition, the one place that cannot be bypassed
 
 `public.bob_outbox_transition()` (or its replacement in `bob`, F-51) refuses
-`queued → drained` when the intention's `mutative` is true **or the binding's
-current `mutative` is true**. This holds for the drain function and for a
+`queued → drained` when `OLD.mutative` is true **or the binding's current
+`mutative` is true**, and `mutative` joins the tuple of columns that must not
+change, so `SET state = 'drained', mutative = false` is refused too. This holds for the drain function and for a
 direct `UPDATE` as `bob_app`, which holds UPDATE on the table. An intention
-written `queued` for a mutative binding before this migration (F-64) cannot be
+written `queued` for a mutative binding before this migration (F-80) cannot be
 drained: the migration lists them in its NOTICE and leaves them, since an
 intention is immutable and nothing deletes one.
 
@@ -336,10 +365,12 @@ intention is immutable and nothing deletes one.
 `public.bob_outbox_drain(limit)` returns only `queued` intentions whose
 `mutative` is false and whose binding is, at drain time, non-mutative, enabled,
 and verified and not stale (`bob_autobotz_state()`, RS-31). An intention whose
-binding fails one of those **stays `queued`** and is not returned (A8). It
-still counts toward `concurrency_limit`, which is what stops a broken binding
-from piling up intentions. `box-check` reports any `queued` intention older
-than one hour, with its binding and reason.
+binding fails one of those **stays `queued`** and is not returned (A8). New
+intentions for that binding are already `suppressed` at admission, so nothing
+piles up behind it. The cost: with no expiry, a `queued` intention is
+delivered late, perhaps days late, if its binding is re-enabled or
+re-verified. `box-check` reports any `queued` intention older than one hour,
+with its binding and reason, so a person sees it before that happens.
 
 - **Who drains** (A9): `bob_app`, as in Slice 6, under one organization's
   claim. No fifth role. The transmitter is outside BOb (BzzzBX, or Bob-New's
@@ -396,8 +427,9 @@ against a sabotage.
 4. A response on an anomaly rule with a `trigger_level` is refused.
 
 **The baseline**
-5. Absent cells (`not_observed`, `pending`) are neither in the baseline nor in
-   `baseline_n`; observed zeros are in both.
+5. Absent cells (`not_observed`, `pending`) and declared zeros
+   (`actor_not_present`) are neither in the baseline nor in `baseline_n`;
+   observed zeros are in both.
 6. The judged cell is not in its own baseline.
 7. `hour_of_day` takes only the same UTC hour; `none` takes the whole window.
 8. Fewer than `min_baseline_n` cells: `baseline_insufficient`, no state row.
@@ -425,22 +457,24 @@ against a sabotage.
 
 **The cycle**
 20. `bob_evaluate(org)` returns threshold rows and anomaly rows; anomaly rows
-    have `threshold_id` NULL and a `subject_key` starting `anomaly:`.
+    have `threshold_id` NULL and a `subject_key` starting `anomaly:`, never
+    NULL, also for an aggregate row.
 21. `bob_evaluador` still executes `bob_evaluate(uuid)` after the migration,
     and executes nothing else.
 22. Two concurrent `bob_evaluate` of one organization fire once (the lock
     covers the anomaly half).
 23. A raise inside the anomaly half rolls back the threshold half.
 24. Tenant B's rules and cells are never read or written by tenant A's cycle.
-25. A 24 h catch-up over the fixture with 14 days of cells finishes inside the
-    bound set in the test (the number is fixed when it is written, with the
-    measured run beside it).
+25. A 24 h catch-up over the fixture with 14 days of cells reads
+    `bob_cell_state` once per subject, not once per bucket (counted, not
+    timed).
 
 **Flink**
 26. An empty `proj_detections` changes no output of `bob_evaluate`.
 27. `bob_detections` with no detection watermark returns
     `detections_source_absent`, not an empty set.
-28. A detection row is returned with `source = 'flink'` and writes no alert.
+28. A detection row is returned with `source = 'flink'` and writes no alert;
+    one with `channel_id` NULL is returned under a channel filter.
 
 **Outbox (phase 1)**
 29. A mutative binding without `requires_approval` writes `awaiting_approval`
@@ -448,8 +482,11 @@ against a sabotage.
 30. A non-mutative binding writes `queued` and drains.
 31. A `queued` intention whose binding turned mutative after admission is not
     drained, and a direct UPDATE as `bob_app` to `drained` raises.
-32. A `queued` intention written before the migration for a mutative binding
-    (F-64, built by the test as the owner) cannot be drained.
+32. A `queued` intention written before the migration (F-80, built by the
+    test on the chain without it) has `mutative = true` after it and cannot be
+    drained, even after its binding is set non-mutative by the owner.
+32a. `bob_app` and `authenticated` cannot UPDATE `autobotz.mutative`.
+32b. `UPDATE ... SET state = 'drained', mutative = false` as `bob_app` raises.
 33. A disabled, stale or unverified binding's `queued` intention is not
     returned by the drain and stays `queued`.
 34. Setting `mutative` on INSERT has no effect; changing it on UPDATE raises.
@@ -457,14 +494,14 @@ against a sabotage.
 
 ## 10 · Findings
 
-- **F-64 · the drain never looked at `mutative`.** Since Slice 6, a mutative
+- **F-80 · the drain never looked at `mutative`.** Since Slice 6, a mutative
   binding without `requires_approval` writes its intention `queued`, and
   `bob_outbox_drain` returns it. Harmless while the stub drains; it would be an
   unapproved real-world action once a transmitter replaces the stub. Closed by
   §7 before any transmitter exists. Consumer check: any binding in Bob-New's
   fixtures that is mutative without `requires_approval` now writes
   `awaiting_approval`.
-- **F-65 · `bob.anomaly_rules` has Bob-New's shape and no baseline.** Its
+- **F-81 · `bob.anomaly_rules` has Bob-New's shape and no baseline.** Its
   `rule_type`, `condition`, `keywords` and `freq_threshold` describe keyword
   and frequency rules, which `text_rules` and thresholds already cover, and
   `name` defaults to `''`. Nothing in this repository reads it. §2 extends it
@@ -473,8 +510,8 @@ against a sabotage.
 
 ## 11 · Migrations
 
-After `20261209100000_evaluador_role.sql` (PR #101), so they are numbered
-after it and need it merged first:
+After `20261209100000_evaluador_role.sql` (PR #101). **Merge order: #100
+(ADR 0004), then #101, then the build of this spec.** Both are open today:
 
 | Number | Contents |
 |---|---|
@@ -483,7 +520,7 @@ after it and need it merged first:
 | `20261210100200_slice8_anomaly_state_and_alerts.sql` | §4.3: `anomaly_evaluation_state`, the `alert_log` columns and CHECKs |
 | `20261210100300_slice8_anomaly_evaluate.sql` | §4.3, §5: `bob_evaluate_anomalies_at`, the shared lock helper, `bob_evaluate` replaced with the same signature |
 | `20261210100400_slice8_detections_read.sql` | §6: `bob_detections` |
-| `20261210100500_slice8_outbox_non_mutative.sql` | §7: `outbound_queue.mutative`, admission, transition, drain |
+| `20261210100500_slice8_outbox_non_mutative.sql` | §7: `outbound_queue.mutative` (DEFAULT true, then dropped), the `autobotz.mutative` grant, admission, transition, drain |
 
 All go in `bob` (F-51) and through `resto`, pushed by `bob_migrador`. The
 install chain's fingerprint changes, and a box installs them only after Henry
@@ -520,7 +557,7 @@ Each with the recommended option first. The body assumes it.
 | A5 | How does `bob_evaluate` return anomaly rows? | Same signature, `threshold_id` NULL, rule in `subject_key`: the grant, the timer and the box do not move | DROP and recreate with an `anomaly_rule_id` column, re-granting `bob_evaluador` in the same migration |
 | A6 | Do Flink's detections alert in phase 1? | No: shown beside the alerts, with `detections_source_absent` when there is no source | An `alert_log` row per detection (`alert_type = 'detection'`), with no responses |
 | A7 | How is a mutative intention kept from executing? | Admission writes it `awaiting_approval`, it records `mutative`, and the transition refuses `drained` | Only filter in the drain; a direct UPDATE as `bob_app` would still pass |
-| A8 | A `queued` intention whose binding became disabled, stale or unverified? | Not drained, stays `queued`, counts toward concurrency, `box-check` reports it | Drained anyway (the transmitter decides), or a new state (`expired`) that needs a wider transition |
+| A8 | A `queued` intention whose binding became disabled, stale or unverified? | Not drained, stays `queued`, `box-check` reports it after an hour (risk: late delivery if the binding comes back) | Drained anyway (the transmitter decides), or a new state (`expired`) that needs a wider transition |
 | A9 | Who drains in phase 1? | `bob_app`, as today; the transmitter lives outside BOb | A fifth role for the transmitter, like `bob_evaluador` |
 | A10 | Do Alert and Alarm responses (email, SMS) go through the outbox? | No, not in phase 1 | Yes, as non-mutative intentions, which moves notification sending into the drain |
 | A11 | The defaults of §3.3 (3.5 / 5, 14 days, 48 cells) | To Federico as a proposal; rules state their values until he signs | Ship them as column defaults now |
