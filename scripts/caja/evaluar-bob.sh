@@ -9,8 +9,9 @@
 #   CONFIG, not a secret, writable by its owner only:
 #     BOB_ORG_ID        the organization's uuid. Only a uuid passes.
 #   $CREDENTIALS_DIRECTORY/evaluador.env, the credential systemd hands over
-#   (LoadCredential=evaluador.env:/opt/bob/secrets/evaluador.env), readable by
-#   its owner only:
+#   (LoadCredential=evaluador.env:/opt/bob/secrets/evaluador.env), writable by
+#   nobody but its owner, owned by root or the user running (systemd's ACL
+#   makes it read 0440 there):
 #     EVALUADOR_USUARIO the role, bob_evaluador on a box
 #     EVALUADOR_CLAVE   its password
 #     EVALUADOR_HOST    default 127.0.0.1
@@ -44,13 +45,18 @@ for v in $(env | sed -n 's/^\(PG[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 CONF=${1:-/opt/bob/config/evaluar.env}
 CRED=${CREDENTIALS_DIRECTORY:-}/evaluador.env
 
-# A regular file, not a link; the config writable by its owner only, the
-# credential readable by its owner only.
+# A regular file, not a link; the config writable by its owner only. The
+# credential is always inside $CREDENTIALS_DIRECTORY, where the group bits say
+# nothing: with DynamicUser, systemd >= 254 on kernel >= 6.3 leaves it root:root
+# 0400 with a read ACL for the service user, and the mode reads 0440 (review of
+# #101). There nobody but its owner may write it, and its owner is root or the
+# user running this.
 [ -f "$CONF" ] && [ ! -L "$CONF" ] || no "$CONF no es un fichero normal"
 [ -z "$(find "$CONF" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ] || no "$CONF lo puede escribir alguien más que su dueño"
 [ -n "${CREDENTIALS_DIRECTORY:-}" ] || no "sin \$CREDENTIALS_DIRECTORY: la credencial la da systemd (LoadCredential=evaluador.env:…)"
 [ -f "$CRED" ] && [ ! -L "$CRED" ] || no "no hay credencial en \$CREDENTIALS_DIRECTORY/evaluador.env"
-[ -z "$(find "$CRED" -maxdepth 0 \( -perm -040 -o -perm -004 -o -perm -020 -o -perm -002 \))" ] || no "la credencial la puede leer o escribir alguien más que su dueño"
+[ -z "$(find "$CRED" -maxdepth 0 \( -perm -020 -o -perm -002 \))" ] || no "la credencial la puede escribir alguien más que su dueño"
+[ -n "$(find "$CRED" -maxdepth 0 \( -user 0 -o -user "$(id -u)" \))" ] || no "la credencial no es de root ni de quien corre el guion"
 
 key() {  # <file> <KEY>: the value of the last KEY= line, unquoted; never printed
   sed -n "s/^$2=//p" "$1" | tail -1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
@@ -80,13 +86,20 @@ trap 'rm -rf "$priv"' EXIT
   pw=$(key "$CRED" EVALUADOR_CLAVE)
   [ -n "$pw" ] || no "a la credencial le falta EVALUADOR_CLAVE"
   pw=${pw//\\/\\\\}; pw=${pw//:/\\:}
-  printf '%s:%s:*:%s:%s\n' "$HOST" "$PUERTO" "$USUARIO" "$pw" > "$priv/pgpass"
+  # The host too: an IPv6 address carries ':' (the pgpass format escapes it).
+  h=${HOST//\\/\\\\}; h=${h//:/\\:}
+  printf '%s:%s:*:%s:%s\n' "$h" "$PUERTO" "$USUARIO" "$pw" > "$priv/pgpass"
 )
+
+# libpq < 16 ignores PGREQUIREAUTH: the password could go to a server that
+# does not ask for SCRAM. Fail closed (review of #101).
+v=$(psql --version 2>/dev/null | sed -n 's/^psql (PostgreSQL) \([0-9][0-9]*\).*/\1/p')
+[[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 16 ] || no "psql ${v:-desconocido}: hace falta psql/libpq 16 o más (PGREQUIREAUTH)"
 
 export PGPASSFILE="$priv/pgpass" PGREQUIREAUTH=scram-sha-256 PGCONNECT_TIMEOUT=10 PGAPPNAME=bob-evaluar
 psql -X -w -q -A -t -1 -v ON_ERROR_STOP=1 -v org="$ORG" \
   -h "$HOST" -p "$PUERTO" -U "$USUARIO" -d "$BASE" -f - <<'SQL'
-SET LOCAL statement_timeout = '50s';
+SET LOCAL statement_timeout = '30s';
 DO $$
 DECLARE fn oid := to_regprocedure('bob.bob_evaluate(uuid)');
 BEGIN

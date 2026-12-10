@@ -5781,3 +5781,31 @@ nombrado y se deshizo. La corrida de después es verde.
 | 26 | `revocar.sql` sin `bob_evaluador`, con esos permisos puestos | F-58 de `slice2-schema` (2) |
 
 Los dos ciegos (9 y 10) se cerraron antes de dar el guard por bueno.
+
+### Revisión independiente de #101 (NO APTO), corregida
+
+- **Bloqueante · la credencial de systemd se rechazaba.** Con `DynamicUser=yes`,
+  systemd ≥ 254 en kernel ≥ 6.3 deja la credencial `root:root 0400` con una ACL
+  de lectura, y el modo se lee 0440. El guion la rechazaba por el bit de grupo
+  y salía con 2 en cada pasada. Ahora, dentro de `$CREDENTIALS_DIRECTORY`, exige
+  que nadie más que su dueño pueda escribirla y que el dueño sea root o quien
+  corre el guion. La configuración sigue con la regla estricta.
+- **Baja · el host en el pgpass.** `:` y `\` se escapan también en el host, como
+  pide el formato. El libpq de hoy encuentra `::1` sin escapar porque compara
+  carácter a carácter. Por eso el test lee la línea con un `psql` falso.
+- **Baja · libpq < 16 ignora `PGREQUIREAUTH`.** El guion lee la versión de
+  `psql` y falla cerrado (exit 2) por debajo de 16.
+- **Info · tiempos.** `statement_timeout` pasa a 30 s y `TimeoutStartSec` a
+  50 s, por encima de la conexión (10 s) más la consulta y por debajo de los
+  60 s del timer.
+
+| | Sabotaje | Rojo |
+|---|---|---|
+| 27 | sin arreglo: 0440 en la credencial (antes del cambio) | «reads 0440 … is accepted» |
+| 28 | la credencial escribible por el grupo o por otros, aceptada | «writable by others» |
+| 29 | el host sin escapar (y antes del cambio) | «the pgpass line escapes» |
+| 30 | psql 15 aceptado (y antes del cambio) | «older than 16» |
+| 31 | `TimeoutStartSec=35s` (y 55 s con 10 + 50 antes del cambio) | «TimeoutStartSec is above» |
+
+La comprobación del dueño (root o quien corre el guion) no se puede ver fallar
+sin root en el test: queda sin sabotaje.

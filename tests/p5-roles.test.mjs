@@ -650,7 +650,7 @@ describe('ADR 0004 · scripts/caja/evaluar-bob.sh', () => {
   })
 
   // A config (BOB_ORG_ID) and a credential directory as LoadCredential leaves it.
-  function setup({ org = TENANT_A, user = EVALUADOR, password = PW, confMode = 0o644, credMode = 0o600 } = {}) {
+  function setup({ org = TENANT_A, user = EVALUADOR, password = PW, confMode = 0o644, credMode = 0o600, host = url.hostname } = {}) {
     const d = mkdtempSync(join(dir, 'run-'))
     const conf = join(d, 'evaluar.env')
     writeFileSync(conf, `# the box's organization\nBOB_ORG_ID=${org}\n`)
@@ -658,7 +658,7 @@ describe('ADR 0004 · scripts/caja/evaluar-bob.sh', () => {
     const cred = join(d, 'cred')
     spawnSync('mkdir', ['-m', '700', cred])
     writeFileSync(join(cred, 'evaluador.env'),
-      `EVALUADOR_USUARIO=${user}\nEVALUADOR_CLAVE=${password}\nEVALUADOR_HOST=${url.hostname}\nEVALUADOR_PUERTO=${url.port || 5432}\n`)
+      `EVALUADOR_USUARIO=${user}\nEVALUADOR_CLAVE=${password}\nEVALUADOR_HOST=${host}\nEVALUADOR_PUERTO=${url.port || 5432}\n`)
     chmodSync(join(cred, 'evaluador.env'), credMode)
     const rt = join(d, 'run'); spawnSync('mkdir', ['-m', '700', rt])
     return { conf, env: { PATH: process.env.PATH, CREDENTIALS_DIRECTORY: cred, RUNTIME_DIRECTORY: rt } }
@@ -706,8 +706,13 @@ describe('ADR 0004 · scripts/caja/evaluar-bob.sh', () => {
     assert.match(r.stderr, /dueño/, said(r))
   })
 
-  test('the config writable by others, or the credential readable by others: exit 2', () => {
-    for (const opts of [{ confMode: 0o666 }, { credMode: 0o644 }]) {
+  // Inside $CREDENTIALS_DIRECTORY the group bits say nothing: with DynamicUser,
+  // systemd >= 254 on kernel >= 6.3 leaves the credential root:root 0400 with a
+  // read ACL for the service user, and the mode reads 0440 (review of #101,
+  // finding 1). What counts there: nobody else can write it, and its owner is
+  // root or the user running. The config keeps the strict rule.
+  test('the config writable by others, or the credential writable by others: exit 2', () => {
+    for (const opts of [{ confMode: 0o666 }, { credMode: 0o620 }, { credMode: 0o602 }]) {
       const { conf, env } = setup(opts)
       const r = run(conf, env)
       assert.equal(r.status, 2, `${JSON.stringify(opts)}\n${said(r)}`)
@@ -778,5 +783,86 @@ describe('ADR 0004 · the systemd units', () => {
     assert.deepEqual(t.OnUnitActiveSec, ['60s'])
     assert.deepEqual(t.Unit, ['bob-evaluar.service'])
     assert.ok(t.WantedBy?.includes('timers.target'))
+  })
+})
+
+// ── Review of #101 (independent review, NO APTO) ──────────────────────────
+describe('ADR 0004 · review of #101: evaluar-bob.sh on a real box', () => {
+  const PW = 'bob_evaluador-local-test'
+  const url = new URL(DB_URL)
+  let dir
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'evaluar-bob-r101-'))
+    await db.query(`ALTER ROLE ${EVALUADOR} LOGIN PASSWORD '${PW}'`)
+  })
+  after(async () => {
+    await db.query(`ALTER ROLE ${EVALUADOR} NOLOGIN PASSWORD NULL`)
+    rmSync(dir, { recursive: true, force: true })
+  })
+  function setup({ host = url.hostname, credMode = 0o600, path = process.env.PATH } = {}) {
+    const d = mkdtempSync(join(dir, 'run-'))
+    const conf = join(d, 'evaluar.env')
+    writeFileSync(conf, `BOB_ORG_ID=${TENANT_A}\n`)
+    const cred = join(d, 'cred'); spawnSync('mkdir', ['-m', '700', cred])
+    writeFileSync(join(cred, 'evaluador.env'),
+      `EVALUADOR_USUARIO=${EVALUADOR}\nEVALUADOR_CLAVE=${PW}\nEVALUADOR_HOST=${host}\nEVALUADOR_PUERTO=${url.port || 5432}\n`)
+    chmodSync(join(cred, 'evaluador.env'), credMode)
+    const rt = join(d, 'run'); spawnSync('mkdir', ['-m', '700', rt])
+    return { d, conf, env: { PATH: path, CREDENTIALS_DIRECTORY: cred, RUNTIME_DIRECTORY: rt } }
+  }
+  const run = (conf, env) => spawnSync(SCRIPT, [conf], { env, encoding: 'utf8', timeout: 60_000 })
+  const said = (r) => `exit ${r.status}\nstdout: ${r.stdout}\nstderr: ${r.stderr}`
+
+  // Finding 1 (blocking). The mode systemd's credential shows with its ACL.
+  test('a credential that reads 0440 inside $CREDENTIALS_DIRECTORY is accepted', () => {
+    const { conf, env } = setup({ credMode: 0o440 })
+    const r = run(conf, env)
+    assert.equal(r.status, 0, said(r))
+  })
+
+  // Finding 2. An IPv6 host carries ':' into the pgpass line; unescaped, the
+  // line does not match and psql -w has no password.
+  test('an IPv6 host (::1) reaches the database: the pgpass line escapes it', () => {
+    const { conf, env } = setup({ host: '::1' })
+    const r = run(conf, env)
+    assert.equal(r.status, 0, said(r))
+  })
+
+  // libpq happens to match an unescaped '::1' (it compares character by
+  // character), so the connection above cannot see finding 2. The line itself
+  // is read instead, through a psql that copies it: ':' and '\\' escaped, as
+  // the pgpass format says.
+  test('the pgpass line escapes : and \\ in the host', () => {
+    const { d, conf, env } = setup({ host: '::1' })
+    const bin = join(d, 'bin'); spawnSync('mkdir', [bin])
+    writeFileSync(join(bin, 'psql'), '#!/bin/sh\n[ "$1" = --version ] && { echo "psql (PostgreSQL) 16.4"; exit 0; }\ncat "$PGPASSFILE" > "$(dirname "$0")/pgpass"\nexit 0\n')
+    chmodSync(join(bin, 'psql'), 0o755)
+    const r = run(conf, { ...env, PATH: `${bin}:${process.env.PATH}` })
+    assert.equal(r.status, 0, said(r))
+    const line = readFileSync(join(bin, 'pgpass'), 'utf8')
+    assert.ok(line.startsWith(`\\:\\:1:${url.port || 5432}:*:${EVALUADOR}:`), line.split(':').slice(0, 4).join(':'))
+  })
+
+  // Finding 3. libpq < 16 ignores PGREQUIREAUTH: the password could go to a
+  // server that does not ask for SCRAM. It fails closed before connecting.
+  test('a psql older than 16 is refused, exit 2', () => {
+    const { d, conf, env } = setup()
+    const bin = join(d, 'bin'); spawnSync('mkdir', [bin])
+    writeFileSync(join(bin, 'psql'), '#!/bin/sh\n[ "$1" = --version ] && { echo "psql (PostgreSQL) 15.8"; exit 0; }\necho ran > "$(dirname "$0")/ran"\nexit 0\n')
+    chmodSync(join(bin, 'psql'), 0o755)
+    const r = run(conf, { ...env, PATH: `${bin}:${process.env.PATH}` })
+    assert.equal(r.status, 2, said(r))
+    assert.match(r.stderr, /16/, said(r))
+  })
+
+  // Finding 4. The unit's timeout covers the connection and the query.
+  test('TimeoutStartSec is above the connect timeout plus the statement timeout', () => {
+    const src = readFileSync(SCRIPT, 'utf8')
+    const connect = Number(src.match(/PGCONNECT_TIMEOUT=([0-9]+)/)?.[1])
+    const stmt = Number(src.match(/statement_timeout = '([0-9]+)s'/)?.[1])
+    const unit = Number(readFileSync(SERVICE, 'utf8').match(/^TimeoutStartSec=([0-9]+)s$/m)?.[1])
+    assert.ok(connect > 0 && stmt > 0 && unit > 0, `${connect} ${stmt} ${unit}`)
+    assert.ok(unit > connect + stmt, `TimeoutStartSec=${unit}s, connect ${connect}s + statement ${stmt}s`)
+    assert.ok(unit < 60, 'a run must end before the next one is due')
   })
 })

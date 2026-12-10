@@ -20,8 +20,9 @@ ExecStart=/opt/bob/bin/evaluar-bob.sh /opt/bob/config/evaluar.env
 LoadCredential=evaluador.env:/opt/bob/secrets/evaluador.env
 RuntimeDirectory=bob-evaluar
 RuntimeDirectoryMode=0700
-# A run that hangs ends before the next one is due.
-TimeoutStartSec=55s
+# Above the script's connect timeout (10 s) plus its statement timeout (30 s),
+# and below the timer's 60 s, so a run that hangs ends before the next is due.
+TimeoutStartSec=50s
 
 # Hardening. No privilege, no write anywhere but its runtime directory, no
 # device, no kernel knob; network for the database only.
