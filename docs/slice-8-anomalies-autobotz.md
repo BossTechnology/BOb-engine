@@ -6,7 +6,7 @@ Built test first (§9), after #100 and #101 are merged.** It applies ADR 0004 (a
 decided *what*: named anomaly rules live in BOb and alert through the
 `bob_evaluate` cycle; Flink's detections enter `proj_detections` when Federico
 emits them and block nothing; Slice 8 phase 1 executes from the outbox only
-actions with `mutative = false`. This spec proposes *how*. The defaults it
+actions with `mutative = false`. This spec decides *how*. The defaults it
 proposes (§3.3) are product values, and they go to Federico before the build
 relies on them. Built test first (§9), as Slice 5 was.
 
