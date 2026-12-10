@@ -5662,9 +5662,9 @@ recargar la historia.
 ## Slice 8 fase 1: anomalías con nombre y AutoBotz no mutativo (9 dic) **[PROPUESTA · la firma Henry en el grill]**
 
 Spec en `docs/slice-8-anomalies-autobotz.md`, sobre la ADR 0004. Solo documento:
-ninguna migración ni test todavía. Dos hallazgos (F-64 a F-68 ya están en `docs/slice-4b-topics.md`; F-69 a F-79 los usan #102 y #103):
+ninguna migración ni test todavía. Dos hallazgos (F-64 a F-72 ya están en `main`; F-80 en adelante los usa #102, que deja F-73 a F-79 para las specs del 9 dic):
 
-- **F-80 · el drain nunca miró `mutative`.** Desde Slice 6, un binding mutativo
+- **F-73 · el drain nunca miró `mutative`.** Desde Slice 6, un binding mutativo
   sin `requires_approval` escribe su intención `queued` y `bob_outbox_drain` la
   devuelve. Con el stub no ejecuta nada; con un transmisor real ejecutaría una
   acción mutativa que nadie aprobó. La spec lo cierra en admisión (queda
@@ -5672,7 +5672,7 @@ ninguna migración ni test todavía. Dos hallazgos (F-64 a F-68 ya están en `do
   marcadas como mutativas) y en la transición (se niega `drained`), y
   `bob_app` deja de poder cambiar `autobotz.mutative`. Todo antes de que exista
   transmisor (§7).
-- **F-81 · `bob.anomaly_rules` tiene la forma de Bob-New y ninguna línea base.**
+- **F-74 · `bob.anomaly_rules` tiene la forma de Bob-New y ninguna línea base.**
   `rule_type`, `condition`, `keywords` y `freq_threshold` describen reglas de
   palabras y de frecuencia; `name` es `''` por defecto, y nada en este repo la
   lee. La spec la extiende en su sitio, con `enabled` en false por defecto, y

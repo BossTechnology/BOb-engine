@@ -62,7 +62,7 @@ takes another option, the section that cites it changes.
   NOT NULL with its CHECK. It is a tenant table
   and the tenancy suite already covers it. **Nothing in this repository reads
   it**, and none of its columns describes a baseline. `condition = 'contains'`
-  with `keywords` is what `text_rules` does. Finding F-81 (§10).
+  with `keywords` is what `text_rules` does. Finding F-74 (§10).
 - **`response_rules.anomaly_rule_id` exists** (FK, ON DELETE CASCADE). A
   response can already hang from an anomaly rule; nothing fires it.
 - **`proj_detections` exists** (`20261118100200`), partitioned by
@@ -72,7 +72,7 @@ takes another option, the section that cites it changes.
   with `requires_approval` to `awaiting_approval`; any other binding, mutative
   or not, is written `queued`, and `public.bob_outbox_drain()` returns it. With
   the stub drainer that executes nothing. With a real transmitter in its place
-  it would execute a mutative action that no person approved. Finding F-80
+  it would execute a mutative action that no person approved. Finding F-73
   (§10). Phase 1 closes it before any transmitter exists. (Admission already
   writes `suppressed`, with its reason, for a disabled, unverified, failed or
   stale binding and for a limit: Slice 5 §8.)
@@ -118,7 +118,7 @@ there. New columns, all with CHECKs:
   NULL in the same migration (its CHECK stays), so a new rule does not invent
   one. Their comments say
   so. Dropping them is a later migration, after the consumer check in Bob-New
-  (F-81).
+  (F-74).
 - **`bob.bob_effective_anomaly_durations(rule)`** returns the three effective
   durations, as `bob_effective_durations` does for a threshold.
 - **On `response_rules`**, a response that hangs from an anomaly rule has
@@ -338,14 +338,26 @@ waits for a person.
   `outbound_queue.mutative boolean NOT NULL`, set by admission from the
   binding, never by the writer. A later change to the binding does not rewrite
   history. It is added `DEFAULT true` and the default is then dropped, so every
-  intention that existed before the migration counts as mutative: a backfill
+  intention that existed before the migration counts as mutative (its comment
+  says that on those rows, `drained` and `suppressed` included, true means
+  "unknown, treated as mutative"): a backfill
   by UPDATE is refused by the transition trigger, and `false` would launder
-  F-80's rows.
+  F-73's rows.
 - **The ruling is not the application's to change.** `bob_app` and
   `authenticated` lose UPDATE on `autobotz.mutative` (the column grant of
-  `20261121100100` is rebuilt without it, as with `verify_*`). Changing a
-  binding's ruling is the owner's, by migration or provisioning, like
-  verification.
+  `20261121100100` is rebuilt without it, as with `verify_*`). The migration
+  then checks `has_column_privilege` for both roles and raises if either
+  still holds it: on a box the grant was made by the chain's owner and
+  `bob_migrador` pushes the resto, and a REVOKE of someone else's grant only
+  warns (as F-58 checks its own).
+- **Verification attests the ruling.** The application still inserts
+  bindings and edits `type`, `ref` and `config`, so it could declare a new
+  binding `mutative = false`, or repoint a verified non-mutative binding at a
+  mutative action. So any change to `type`, `ref`, `config` or `mutative`
+  sends the binding back to `unverified` (the verification trigger is
+  extended), and a new binding starts `unverified`. Only a verified binding
+  drains (§7.3), and verification is the owner's: what reaches a transmitter
+  is what a person verified, ruling included.
 - `requires_approval` keeps its meaning for a non-mutative binding: it waits
   too.
 
@@ -356,7 +368,7 @@ waits for a person.
 `mutative` is true**, and `mutative` joins the tuple of columns that must not
 change, so `SET state = 'drained', mutative = false` is refused too. This holds for the drain function and for a
 direct `UPDATE` as `bob_app`, which holds UPDATE on the table. An intention
-written `queued` for a mutative binding before this migration (F-80) cannot be
+written `queued` for a mutative binding before this migration (F-73) cannot be
 drained: the migration lists them in its NOTICE and leaves them, since an
 intention is immutable and nothing deletes one.
 
@@ -482,11 +494,18 @@ against a sabotage.
 30. A non-mutative binding writes `queued` and drains.
 31. A `queued` intention whose binding turned mutative after admission is not
     drained, and a direct UPDATE as `bob_app` to `drained` raises.
-32. A `queued` intention written before the migration (F-80, built by the
-    test on the chain without it) has `mutative = true` after it and cannot be
-    drained, even after its binding is set non-mutative by the owner.
+32. Pre-migration rows count as mutative: a guard reads the migration and
+    asserts that `outbound_queue.mutative` is added `DEFAULT true` and the
+    default dropped after (sabotaged with `false`). An intention the owner
+    marks `mutative = true` cannot be drained, even after its binding is set
+    non-mutative.
 32a. `bob_app` and `authenticated` cannot UPDATE `autobotz.mutative`.
 32b. `UPDATE ... SET state = 'drained', mutative = false` as `bob_app` raises.
+32c. Changing `type`, `ref`, `config` or `mutative` of a verified binding as
+    `bob_app` sends it to `unverified`, and its `queued` intentions stop
+    draining; a binding `bob_app` inserts starts `unverified`.
+32d. The migration raises if, after its REVOKE, either role still holds UPDATE
+    on `autobotz.mutative` (sabotaged by a grant from another grantor).
 33. A disabled, stale or unverified binding's `queued` intention is not
     returned by the drain and stays `queued`.
 34. Setting `mutative` on INSERT has no effect; changing it on UPDATE raises.
@@ -494,14 +513,14 @@ against a sabotage.
 
 ## 10 · Findings
 
-- **F-80 · the drain never looked at `mutative`.** Since Slice 6, a mutative
+- **F-73 · the drain never looked at `mutative`.** Since Slice 6, a mutative
   binding without `requires_approval` writes its intention `queued`, and
   `bob_outbox_drain` returns it. Harmless while the stub drains; it would be an
   unapproved real-world action once a transmitter replaces the stub. Closed by
   §7 before any transmitter exists. Consumer check: any binding in Bob-New's
   fixtures that is mutative without `requires_approval` now writes
   `awaiting_approval`.
-- **F-81 · `bob.anomaly_rules` has Bob-New's shape and no baseline.** Its
+- **F-74 · `bob.anomaly_rules` has Bob-New's shape and no baseline.** Its
   `rule_type`, `condition`, `keywords` and `freq_threshold` describe keyword
   and frequency rules, which `text_rules` and thresholds already cover, and
   `name` defaults to `''`. Nothing in this repository reads it. §2 extends it
@@ -518,7 +537,7 @@ After `20261209100000_evaluador_role.sql` (PR #101). **Merge order: #100
 | `20261210100000_slice8_anomaly_rules.sql` | §2: the columns, CHECKs, the catalog trigger, the durations function, the `response_rules` CHECK |
 | `20261210100100_slice8_anomaly_status.sql` | §3, §4.2: `bob_anomaly_status` |
 | `20261210100200_slice8_anomaly_state_and_alerts.sql` | §4.3: `anomaly_evaluation_state`, the `alert_log` columns and CHECKs |
-| `20261210100300_slice8_anomaly_evaluate.sql` | §4.3, §5: `bob_evaluate_anomalies_at`, the shared lock helper, `bob_evaluate` replaced with the same signature |
+| `20261210100300_slice8_anomaly_evaluate.sql` | §4.3, §5: `bob_evaluate_anomalies_at`, the same advisory lock key, `bob_evaluate` replaced with the same signature |
 | `20261210100400_slice8_detections_read.sql` | §6: `bob_detections` |
 | `20261210100500_slice8_outbox_non_mutative.sql` | §7: `outbound_queue.mutative` (DEFAULT true, then dropped), the `autobotz.mutative` grant, admission, transition, drain |
 
