@@ -5658,3 +5658,24 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 **En la caja, después del deploy.** Declarar el canal `ycloud-atencion-febor`
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
+
+## Slice 8 fase 1: anomalías con nombre y AutoBotz no mutativo (9 dic) **[PROPUESTA · la firma Henry en el grill]**
+
+Spec en `docs/slice-8-anomalies-autobotz.md`, sobre la ADR 0004. Solo documento:
+ninguna migración ni test todavía. Dos hallazgos:
+
+- **F-64 · el drain nunca miró `mutative`.** Desde Slice 6, un binding mutativo
+  sin `requires_approval` escribe su intención `queued` y `bob_outbox_drain` la
+  devuelve. Con el stub no ejecuta nada; con un transmisor real ejecutaría una
+  acción mutativa que nadie aprobó. La spec lo cierra en admisión (queda
+  `awaiting_approval` y la fila guarda `mutative`) y en la transición (se niega
+  `drained`), antes de que exista transmisor (§7).
+- **F-65 · `bob.anomaly_rules` tiene la forma de Bob-New y ninguna línea base.**
+  `rule_type`, `condition`, `keywords` y `freq_threshold` describen reglas de
+  palabras y de frecuencia; `name` es `''` por defecto, y nada en este repo la
+  lee. La spec la extiende en su sitio, con `enabled` en false por defecto, y
+  deja esas columnas sin leer hasta revisar qué escribe Bob-New (§2).
+
+Para Federico, cuando Henry firme: los valores por defecto de §3.3 (3.5 / 5,
+14 días, 48 celdas) y una señal de vida de las detecciones por tenant, sin la
+cual un Flink conectado y callado se lee como ausente (§6).
