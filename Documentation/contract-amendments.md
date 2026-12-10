@@ -5658,3 +5658,33 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 **En la caja, después del deploy.** Declarar el canal `ycloud-atencion-febor`
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
+
+## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-81 a F-83 van a Federico]**
+
+Dos specs nuevas, solo documentos, sobre las ADR 0002 y 0003 (PR #100):
+`docs/bobee-inference.md` y `docs/slice-4-sentiment-producer.md`. No se
+construye nada. Los hallazgos se numeran desde F-80 para no chocar con las specs
+abiertas el 9 dic (el más alto en las ramas es F-72).
+
+- **F-80 · La base no rechaza por su lado un claim singular ni uno de sesión.**
+  `bob.bob_ai_cell_state()` lee `auth.jwt()`, que prefiere `request.jwt.claim`
+  y acepta un claim fijado con `set_config(…, false)` en una transacción
+  anterior. La prueba de base que pide la ADR 0003 no puede pasar sin un cambio
+  en la base. Propuesta: `bob.ai_org()` (solo el plural, singular vacío y un
+  sello de la transacción en curso) en la migración que da LOGIN a
+  `bob_ai_ro`. `docs/bobee-inference.md` §6.
+- **F-81 · Un relay en su propio contenedor sería un segundo lector de
+  `feeder.env`** (P5 §4). Propuesta: el relay corre dentro de `bob-feeder`.
+  `docs/slice-4-sentiment-producer.md` §3.
+- **F-82 · Nada define de dónde lee la caja el texto del chat.** Hace falta un
+  endpoint de `bzzz-vecinos` que no existe. Es de Federico.
+  `docs/slice-4-sentiment-producer.md` SQ-2.
+- **F-83 · El ORGA de chat no se reconstruye desde `bzzz-vecinos`**, porque las
+  etiquetas vienen del drone. Propuesta: `bob.orga_labels`, un libro de
+  etiquetas sin texto, del que se reconstruye `proj_sentiment`. Es una enmienda
+  al contrato (§6.2 y la regla de reconstrucción).
+  `docs/slice-4-sentiment-producer.md` §6.
+- **Corrección de texto, sin número.** `docs/slice-4-sentiment.md` §9 D55-a dice
+  que el alimentador declara el apagado quitando `orga_conversation`. La ADR
+  0002 lo corrige: la capacidad la escribe `bob_app`. La spec del productor
+  sigue a la ADR; la del Slice 4 no se reescribe.
