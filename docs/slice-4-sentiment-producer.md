@@ -56,7 +56,7 @@ Postgres.
 
 ---
 
-## 1 · Preguntas para Henry (SQ-1 a SQ-9)
+## 1 · Preguntas para Henry (SQ-1 a SQ-10)
 
 | | Pregunta | Recomendada | Alternativa |
 |---|---|---|---|
@@ -345,7 +345,7 @@ un drone y un `bzzz-vecinos` de prueba).
 - **Cuando llegue la regla,** es un productor más de las mismas filas (MECA), en
   el alimentador y no en el relay, porque las señales de RUM no salen de la
   caja ni pasan por un modelo. Esta spec no reserva nada para eso.
-- **Las enmiendas de esta spec** (F-81 a F-83) se proponen a Federico con el
+- **Las enmiendas de esta spec** (F-81 a F-84) se proponen a Federico con el
   resto de la 0.6. Mientras no las acepte, el relay se puede construir y probar
   en el repositorio, pero no se aplica en ninguna caja.
 

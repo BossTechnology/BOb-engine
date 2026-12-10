@@ -9,9 +9,10 @@ una migración y unas pruebas, y marca con **[PROPUESTA]** lo que las ADR no
 dicen. Lo que tiene que decidir Henry está en §1, cada pregunta con la opción
 recomendada.
 
-**Todo se construye apagado.** El interruptor de BObee empieza apagado y la
-migración que da LOGIN a `bob_ai_ro` se aplica en la caja solo cuando Henry lo
-decide (ADR 0003). Construir el servicio no enciende nada. Nada de esto toca
+**Todo se construye apagado.** El interruptor de BObee empieza apagado y el
+paso que da LOGIN a `bob_ai_ro` lo corre Henry en la caja solo cuando lo decide
+(ADR 0003; §6 explica por qué es un paso de aprovisionamiento y no la
+migración). Construir el servicio no enciende nada. Nada de esto toca
 `scripts/instalar-bob.sh`, `supabase/provision/install-chain.sha256` ni
 `scripts/f58/`, y no entra en ninguna ventana de instalación abierta.
 
@@ -35,7 +36,7 @@ SQL y el drone nunca toca Postgres.
 - con el interruptor apagado, el servicio no abre ninguna conexión hacia el
   drone (§7.3);
 - `bob_ai_ro` sigue en NOLOGIN y CONNECTION LIMIT 0 en toda caja donde Henry
-  no haya aplicado la migración de §6.
+  no haya corrido el paso de LOGIN de §6.3.
 
 **Insumos.**
 - ADR 0003 y ADR 0002 (rama `docs-decisiones-modulos-ia`, PR #100).
@@ -198,14 +199,23 @@ COMMIT;
 
 ---
 
-## 6 · La migración del LOGIN y lo que la base hace por su lado (BQ-2)
+## 6 · La migración, el paso de LOGIN y lo que la base hace por su lado (BQ-2)
 
-**[PROPUESTA]** Una migración en el PR que trae el servicio (ADR 0003). Henry
-la aplica en la caja. Hace cuatro cosas:
+**[PROPUESTA]** El PR que trae el servicio trae dos cosas para la base (ADR
+0003): una migración (puntos 1, 2 y 4) y un paso de aprovisionamiento (punto
+3). **Desvío respecto a la letra de la ADR 0003, que dice «una migración»:** la
+cadena la aplica `bob_migrador`, que es `NOCREATEROLE`
+(`supabase/provision/alta-ci.sql`) y no puede hacer `ALTER ROLE … LOGIN`; la
+cadena se aplica entera, así que una migración no se puede «dejar sin aplicar»
+en una caja; y P5 §4 ya dice que un rol recibe LOGIN al aprovisionar, no en una
+migración. El espíritu de la ADR se mantiene: el LOGIN llega en el mismo PR que
+el servicio y sus dos pruebas, y Henry lo corre en la caja.
 
 1. **`bob.ai_org()`**, `STABLE`, `SECURITY DEFINER`, cuerpo `BEGIN ATOMIC`,
-   dueño el de la migración, con EXECUTE solo para `bob_ai_ro` (y
-   `bob.ai_tx_seal()` igual). Devuelve el `org_id` solo si se cumplen tres
+   `SET search_path = bob, pg_catalog`, dueño el de la migración, sin EXECUTE
+   para nadie más que el dueño: la llaman las funciones definer de las vistas.
+   `bob.ai_tx_seal()`, en cambio, da EXECUTE a `bob_ai_ro`, que la usa para
+   fijar el claim (§5). `ai_org()` devuelve el `org_id` solo si se cumplen tres
    cosas y, si no, NULL (sin filas, no un error que el modelo pueda leer):
    - `current_setting('request.jwt.claim', true)` está vacío o es NULL: si el
      singular trae algo, la sesión no es de fiar, porque `auth.jwt()` le da
@@ -219,14 +229,21 @@ la aplica en la caja. Hace cuatro cosas:
 2. **`bob.bob_ai_cell_state()` pasa a leer el tenant de `bob.ai_org()`**
    (`CREATE OR REPLACE`, misma firma y mismas columnas, como hizo F-60), y no de
    `auth.jwt()`. No se edita la migración aplicada.
-3. **`ALTER ROLE bob_ai_ro LOGIN CONNECTION LIMIT 4`** (BQ-7), sin contraseña.
-   Una migración no puede inventar una contraseña (P5 §4). Con `PASSWORD NULL`
-   el rol no puede autenticarse hasta que Henry fije la contraseña al
-   aprovisionar y la guarde en `/opt/bob/secrets/ai-ro.env`. `pg_hba` solo lo
-   admite desde `bzzz-vecina-bob` (77.13).
-4. **Un guard nuevo** (§8.1, BI-4): toda función definer que lea una vista
-   `v_ai_*` depende de `bob.ai_org()` y no llama a `auth.jwt()`, descubierto en
-   `pg_depend` y en `pg_proc`, nunca con una lista.
+3. **El paso de LOGIN, fuera de la cadena:** `ALTER ROLE bob_ai_ro LOGIN
+   PASSWORD NULL CONNECTION LIMIT 4` (BQ-7), en el aprovisionamiento que corre
+   `postgres` (al lado de `supabase/provision/bob.sql`), no en la cadena que
+   aplica `bob_migrador`. Henry lo corre después de la migración y fija la
+   contraseña aparte, guardándola en `/opt/bob/secrets/ai-ro.env`. `pg_hba` lo
+   admite solo desde `bzzz-vecina-bob` (77.13) y ninguna línea `trust` lo
+   cubre.
+4. **Un guard nuevo** (§8.1, BI-4): toda vista `v_ai_*` lee su tenant a través
+   de una función definer que depende de `bob.ai_org()` y no llama a
+   `auth.jwt()`. Se descubre en `pg_depend` y en `pg_proc`, nunca con una
+   lista.
+5. **El helper de R6 cambia en el mismo PR.** `tests/tenancy.test.mjs` fija
+   hoy `{"org_id": …}` sin `bob_tx`; con `ai_org()` daría cero filas y la
+   aserción de R6 («returns nothing, so it proves nothing») se pondría en rojo.
+   El helper pasa a fijar el claim con el sello, en una transacción.
 
 **Lo que el sello no cubre, dicho por su nombre.** Quien tenga la contraseña de
 `bob_ai_ro` puede fijar un claim de cualquier tenant con el sello correcto,
@@ -304,11 +321,13 @@ contra un sabotaje. La tabla de sabotajes va a `contract-amendments.md`.
     y con el de B, solo las de B.
 - **BI-2 · El sello es el de esta transacción.** Un claim con el `bob_tx` de
   otra transacción, copiado a mano, devuelve cero filas.
-- **BI-3 · El rol queda como dice §6.** `rolcanlogin` verdadero,
-  `rolconnlimit = 4`, sin contraseña en `pg_authid` después de la migración, y
-  sigue sin poder leer ninguna tabla base (los guards IR-1 de
+- **BI-3 · El rol queda como dice §6.** Después de la migración sigue NOLOGIN
+  y CONNECTION LIMIT 0 (la cadena no toca roles). Después del paso de §6.3,
+  `rolcanlogin` verdadero, `rolconnlimit = 4` y sin contraseña en `pg_authid`;
+  y en los dos casos sigue sin poder leer ninguna tabla base (los guards IR-1 de
   `p5-roles.test.mjs` siguen en verde sin cambios).
-- **BI-4 · Toda `v_ai_*` lee el tenant de `bob.ai_org()`.** Descubierto en
+- **BI-4 · Toda `v_ai_*` lee el tenant de `bob.ai_org()`.** La vista lee una
+  función definer, y esa función depende de `ai_org()`; descubierto en
   `pg_depend`. Sabotaje: una vista `v_ai_prueba` cuya función lee
   `auth.jwt()` pone el guard en rojo.
 - **BI-5 · Restaurar `bob` sola sigue funcionando.** `bob.ai_org()` y
@@ -319,12 +338,15 @@ contra un sabotaje. La tabla de sabotajes va a `contract-amendments.md`.
 
 - **BS-1 · Dos tenants, una conexión (la prueba de integración de la ADR
   0003).** Con un pool de una sola conexión, un request de A y luego uno de B: el
-  segundo no ve nada del primero, ni filas ni alias de canal. Corre dos veces:
-  contra la cadena **sin** la migración de §6, donde solo el servicio protege,
-  y contra la cadena con ella. Se ve fallar en la primera con un sabotaje del
-  servicio que fija el claim con `false` y se salta el `set_config` en el
-  segundo request. Con la migración, el mismo sabotaje da cero filas: la base
-  lo ataja, y eso no cuenta como que el servicio está bien.
+  segundo no ve nada del primero, ni filas ni alias de canal. Se ve fallar con
+  un sabotaje del servicio que fija el claim con `false` y se salta el
+  `set_config` en el segundo request. Con `ai_org()` ese sabotaje da cero filas
+  en el segundo request, así que la prueba no mira solo «no vio filas de A»:
+  el servicio, además, lee de vuelta `current_setting('request.jwt.claims')`
+  antes de cada consulta y aborta si no trae el `org_id` del token y el sello de
+  esta transacción. El sabotaje pone en rojo esa comprobación, y con ella la
+  prueba. El servicio se conecta en la prueba como un usuario de prueba miembro
+  de `bob_ai_ro` (el CI no corre el paso de LOGIN).
 - **BS-2 · Un plan fuera del catálogo no corre nada.** Un id desconocido, un
   parámetro fuera de su lista, una clave de más o SQL dentro de un parámetro: la
   pregunta se rechaza y el espía del driver registra cero consultas.
@@ -367,8 +389,8 @@ contra un sabotaje. La tabla de sabotajes va a `contract-amendments.md`.
 
 ## 10 · Lo que esta spec no hace
 
-- No da LOGIN a `bob_ai_ro` en ninguna caja: lo hace Henry, aplicando la
-  migración de §6.
+- No da LOGIN a `bob_ai_ro` en ninguna caja: lo hace Henry con el paso de
+  §6.3.
 - No elige el proveedor: es Claude con la cuenta del cliente (ADR 0002).
 - No crea vistas `v_ai_*` nuevas. Cada una es su propia migración, y el guard R6
   la encuentra sola.

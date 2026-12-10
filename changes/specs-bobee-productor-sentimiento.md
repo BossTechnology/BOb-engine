@@ -1,1 +1,1 @@
-- docs: specs de BObee (inferencia en la caja, catálogo cerrado, LOGIN de bob_ai_ro) y del productor de etiquetas de sentimiento, para construir apagado; hallazgos F-80 a F-83.
+- docs: specs de BObee (inferencia en la caja, catálogo cerrado, LOGIN de bob_ai_ro) y del productor de etiquetas de sentimiento, para construir apagado; hallazgos F-80 a F-84.
