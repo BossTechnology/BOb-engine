@@ -1,0 +1,1 @@
+- ci(changes): un PR que cambia algo trae exactamente un `changes/*.md` nuevo, de una línea y no vacío, o el job «Contracts, schema and naming» sale en rojo (ADR 0007); en push a `main` no se comprueba y dependabot no tiene excepción.
