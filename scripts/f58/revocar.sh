@@ -39,7 +39,7 @@ M_PORT=${MIGRADOR_PUERTO:-5432}
 mpw=$(key MIGRADOR_CLAVE)
 [ -n "$M_USER" ] && [ -n "$M_HOST" ] && [ -n "$mpw" ] || { echo "$ENVF lacks MIGRADOR_USUARIO, MIGRADOR_HOST or MIGRADOR_CLAVE" >&2; exit 2; }
 [[ "$M_USER" =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "MIGRADOR_USUARIO is not a role name" >&2; exit 2; }
-case "$M_USER" in service_role|authenticated|anon|bob_app|bob_feeder|bob_ai_ro)
+case "$M_USER" in service_role|authenticated|anon|bob_app|bob_feeder|bob_ai_ro|bob_evaluador)
   echo "refused: $M_USER is not the owner of bob; this runs as bob_migrador" >&2; exit 2 ;; esac
 # Passwords go only to loopback or a host in /opt/bob/hosts-permitidos
 # (root's), as in scripts/instalar-bob.sh; never in the clear (SCRAM only).

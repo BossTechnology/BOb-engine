@@ -274,8 +274,8 @@ describe('P5 Q6 (a) · bob_app reads and consumes, one tenant at a time', () => 
 })
 
 // ── Nobody else ────────────────────────────────────────────────────────────
-describe('P5 Q6 (a) · bob_ai_ro, anon and authenticated hold nothing', () => {
-  for (const role of ['bob_ai_ro', 'anon', 'authenticated']) {
+describe('P5 Q6 (a) · bob_ai_ro, bob_evaluador, anon and authenticated hold nothing', () => {
+  for (const role of ['bob_ai_ro', 'bob_evaluador', 'anon', 'authenticated']) {
     test(`${role}: SELECT and INSERT are refused`, async () => {
       await inTx(async () => {
         await seedBoth()

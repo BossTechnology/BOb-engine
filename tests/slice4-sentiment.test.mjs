@@ -592,7 +592,7 @@ describe('Security', () => {
         SELECT p.oid AS oid FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
          WHERE n.nspname = 'bob' AND p.proname = $1`, [fn])
       for (const [role, want] of [['bob_app', true], ['authenticated', true], ['bob_ai_ro', false],
-        ['bob_feeder', false], ['anon', false], ['service_role', false]]) {
+        ['bob_feeder', false], ['bob_evaluador', false], ['anon', false], ['service_role', false]]) {
         const { rows: [x] } = await db.query('SELECT has_function_privilege($1, $2::oid, \'EXECUTE\') AS ok', [role, r.oid])
         assert.equal(x.ok, want, `${role} on ${fn}`)
       }
@@ -638,7 +638,7 @@ describe('Security', () => {
       assert.ok(del && /permission denied/.test(del.message), 'DELETE: ' + del?.message)
       const trunc = await appRefusal(`TRUNCATE bob.sentiment_config`)
       assert.ok(trunc && /permission denied/.test(trunc.message), 'TRUNCATE: ' + trunc?.message)
-      for (const role of ['bob_feeder', 'bob_ai_ro', 'anon']) {
+      for (const role of ['bob_feeder', 'bob_ai_ro', 'bob_evaluador', 'anon']) {
         const { rows: [r] } = await db.query(
           `SELECT has_table_privilege($1, 'bob.sentiment_config', 'SELECT,INSERT,UPDATE,DELETE') AS any`, [role])
         assert.equal(r.any, false, role)

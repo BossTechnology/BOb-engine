@@ -43,7 +43,7 @@ END $$;
 CREATE TEMP TABLE f58_roles ON COMMIT DROP AS
   SELECT r.oid AS grantee, quote_ident(r.rolname) AS name
     FROM pg_roles r
-   WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro')
+   WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro', 'bob_evaluador')
   UNION ALL SELECT 0::oid, 'PUBLIC';
 
 -- The relations of bob.
