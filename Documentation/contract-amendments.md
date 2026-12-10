@@ -5658,3 +5658,112 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 **En la caja, después del deploy.** Declarar el canal `ycloud-atencion-febor`
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
+
+## Slice 3: seguimientos de la revisión de #40 (9 dic)
+
+Tres cosas que la revisión del #40 dejó anotadas («To follow up, not built»,
+arriba) y una que pidió bob-web (Bob-New `ESTADO.md`, «P-3 · Slice 3»). Test
+primero, sobre un stack local propio (15.19). Ningún cambio de contrato: la
+función nueva es de lectura y no toca proyecciones.
+
+### F-69 · M-4 · `bob_available_state` rechaza una organización que el llamador no ve
+
+**Antes.** Con el claim de A, `bob_available_state(B, …)` respondía:
+`bob_availability()` no veía ninguna fila de B bajo RLS y decía lo mismo que de
+una organización propia sin configurar (`mix_not_declared`, ceros observados).
+No filtraba nada medido, pero tampoco decía «no es tuya».
+
+**Ahora** (`20261209120000_available_refuses_foreign_org.sql`). NULL, una
+organización que no existe y una ajena dan el mismo error, `22023`
+(`invalid_parameter_value`), con el mismo mensaje salvo el uuid dado: el rechazo
+no dice si la otra organización existe. «La ve» es RLS sobre
+`bob.organizations` con el claim del llamador (F-46 para `bob_app`, la política
+de siempre para `authenticated`), como `bob_evaluate` rechaza NULL y una
+desconocida. El chequeo es `bob.bob_require_visible_org(uuid)`, plpgsql,
+invoker, en `bob` (lee `bob`; F-47), porque un cuerpo `BEGIN ATOMIC` no puede
+lanzar un error; `bob_available_state` lo llama como filtro de una sola vez y
+conserva su cuerpo `BEGIN ATOMIC`, su firma, sus columnas y sus permisos. Nadie
+en bob-web la llama; sus consumidores son los tests del Slice 3.
+
+**No cambia.** `bob_cell_state`, `bob_cell_rollup` y el total nuevo responden
+vacío para los canales de otra organización (RLS), sin rechazar. No dicen nada
+medido; si se quiere el mismo rechazo en ellas, es otra migración.
+
+### F-70 · M-6 · PUBLIC tiene TEMP en la base, y `bob_migrador` no lo puede quitar · para Bzzz y Henry
+
+**Medido.** La base `postgres` tiene `=Tc/postgres`: PUBLIC puede conectarse y
+crear objetos temporales. Como `bob_migrador` (NOSUPERUSER, NOCREATEROLE, con
+CREATE en la base), `REVOKE TEMP ON DATABASE postgres FROM PUBLIC` **no falla**:
+Postgres emite `WARNING: no privileges could be revoked for "postgres"`, termina
+en `REVOKE` y el ACL queda igual. Solo el dueño de la base (o quien concedió el
+privilegio) lo quita; `GRANTED BY postgres` da `grantor must be current user`.
+Medido en 15.19 (stack local) y en un Postgres 16 limpio con un dueño de la base
+que no es superusuario; la regla del grantor no cambia en 17.
+
+**Por eso no va como migración de `bob`.** En la caja la aplicaría
+`bob_migrador` y quedaría como aplicada sin haber quitado nada. No se rodea
+(con un rol más alto, con `SET ROLE`, ni con un paso en `instalar-bob.sh`).
+
+**Qué hace falta.** Que lo decida y lo haga quien es dueño de la base en la
+caja, en el alta de Bzzz (`generar-secretos-vecina.sh`), como el `GRANT CREATE`
+de #450: `REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC` como `postgres`, y
+`GRANT TEMPORARY` solo a los roles que lo necesiten. Antes, medir quién usa
+tablas temporales (PostgREST, GoTrue, Realtime, el alimentador): si alguno las
+usa, el revoke lo rompe. P5 (`docs/p5-application-layer.md`, la matriz de
+permisos) lista hoy CONNECT y TEMPORARY para los roles de la aplicación.
+
+### El total de la fila: `bob_cell_row_total`
+
+**Por qué.** `bob_cell_rollup` es por `(metric, actor_type)`. El total de cada
+fila de la matriz no tenía rollup, y bob-web lo pintaba con una regla propia en
+TypeScript (`totalState` en `lib/bob/matrix.ts`), contra el §7 de la spec («no
+rule lives in TypeScript»).
+
+**Qué es** (`20261209120100_slice3_row_total.sql`). El §6 también sobre los
+tipos de actor, leído de `bob_cell_state`: una fila por métrica con
+`org_id, metric, state, reasons, value, provisional, coverage`.
+- Se dejan fuera las celdas `not_applicable` salvo que todas lo sean:
+  `not_applicable` es del par `(metric, actor_type)` (§3, paso 1), y un actor
+  que no puede producir una métrica no vuelve inaplicable la fila (si no, el
+  total de Resolved sería siempre `not_applicable`, porque el cliente no
+  resuelve). Es lo que ya hacía la web.
+- `observed` si alguna celda lo está; si no, el primer estado en el orden del §2.
+- `value`: la suma de las celdas observadas (los ceros por ausencia declarada
+  cuentan como ceros); NULL si no hay ninguna.
+- `provisional` si alguna observada lo es; `reasons` y `coverage` como en
+  `bob_cell_rollup`, con cada canal en la misma regla que la fila.
+- Selección vacía (R7): `not_applicable` con `no_channels_selected`, una fila
+  por métrica, la respuesta del rollup.
+- En `bob`, invoker bajo RLS, cuerpo `BEGIN ATOMIC`, EXECUTE para `bob_app` y
+  `authenticated` y nadie más, como el rollup.
+
+**Diferencia con la regla de la web.** La web tomaba la cobertura del primer
+actor observado; aquí la cobertura es de la fila: un canal cuenta como observado
+si algún actor lo está en él.
+
+**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 11 tests,
+diez vistos en rojo antes de las migraciones; el que comprueba que la organización propia sigue respondiendo es de no regresión y pasaba antes): el total contra un oráculo escrito otra
+vez en JS desde la regla sobre las celdas de `bob_cell_state` (siete selecciones
+y marcos), contra el rollup por actor, R7, tenancy, `pg_depend` y permisos; y
+M-4 con `bob_app` y `authenticated`.
+
+**Sabotajes, todos en rojo** (y vueltos atrás: 58 de 58):
+
+| Sabotaje | Lo atrapa |
+|---|---|
+| el chequeo devuelve `true` sin mirar | los cuatro de M-4 |
+| el chequeo solo mira NULL | los cuatro de M-4 |
+| el total cuenta las celdas `not_applicable` | el oráculo y el acuerdo con el rollup |
+| `value` 0 cuando nada está observado | el oráculo y el acuerdo con el rollup |
+| `provisional` siempre falso | el oráculo y el acuerdo con el rollup |
+| `n` cuenta todos los canales | el oráculo |
+| sin R7 | R7 |
+| EXECUTE a PUBLIC | permisos |
+
+Dos mutantes no se ven y no pueden verse: sumar `value` sin filtrar por
+`observed`, y `provisional` sobre todas las celdas. Las celdas sin observar
+traen `value` NULL y `provisional` falso, así que dan lo mismo.
+
+**En bob-web, después de fusionar.** Un PR de Bob-New que mueve
+`BOB_ENGINE_REF` al commit de `main` y cambia `totalState` por una lectura de
+`bob.bob_cell_row_total` (ADR 0007). No se abre hasta que Henry fusione este.

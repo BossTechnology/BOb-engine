@@ -922,3 +922,181 @@ describe('§3 · exactly one state per cell, in order', () => {
     }
   })
 })
+
+// ── M-4 · Available refuses an organization the caller cannot see ───────────
+// Follow-up of the review of PR #40. bob_available_state answered a foreign
+// org the way it answers an unconfigured one of its own (mix_not_declared,
+// observed zeros): it leaked nothing measured, but it never said "not yours".
+// It now refuses, as bob_evaluate refuses NULL and an unknown org, with one
+// SQLSTATE and one message for both, so the refusal says nothing about whether
+// the other org exists. Visibility is RLS on bob.organizations, under the claim.
+describe('M-4 · Available refuses an organization that is not the caller\'s', () => {
+  const AVAIL = 'SELECT * FROM bob.bob_available_state($1, $2::uuid[])'
+  const UNKNOWN = 'cccccccc-0000-4000-8000-0000000000ff'
+  const refused = (claim, org, chans) =>
+    asApp(claim, AVAIL, [org, chans]).then(() => null, (e) => ({ code: e.code, message: e.message }))
+
+  test('bob_app under A\'s claim asking for B is refused, 22023', async () => {
+    const r = await refused(TENANT_A, TENANT_B, B_CHANNELS)
+    assert.equal(r?.code, '22023', `answered instead of refusing: ${JSON.stringify(r)}`)
+  })
+
+  test('a NULL organization and an unknown one are refused, 22023', async () => {
+    assert.equal((await refused(TENANT_A, null, A_CHANNELS))?.code, '22023')
+    assert.equal((await refused(TENANT_A, UNKNOWN, A_CHANNELS))?.code, '22023')
+  })
+
+  test('a foreign organization and an unknown one get the same message', async () => {
+    const foreign = await refused(TENANT_A, TENANT_B, B_CHANNELS)
+    const unknown = await refused(TENANT_A, UNKNOWN, B_CHANNELS)
+    assert.ok(foreign && unknown)
+    assert.equal(foreign.message.replace(TENANT_B, '<org>'), unknown.message.replace(UNKNOWN, '<org>'))
+  })
+
+  test('authenticated under A\'s claim asking for B is refused too', async () => {
+    const code = await inTx(async () => {
+      await db.query('SELECT set_config($1, $2, true)',
+        ['request.jwt.claims', JSON.stringify({ org_id: TENANT_A, role: 'authenticated' })])
+      await db.query('SET LOCAL ROLE authenticated')
+      return refusal(AVAIL, [TENANT_B, B_CHANNELS])
+    })
+    assert.equal(code, '22023')
+  })
+
+  test('its own organization still answers, empty selection included', async () => {
+    assert.equal((await asApp(TENANT_A, AVAIL, [TENANT_A, A_CHANNELS])).length, 3)
+    assert.equal((await asApp(TENANT_B, AVAIL, [TENANT_B, B_CHANNELS])).length, 3)
+    assert.equal((await asApp(TENANT_A, AVAIL, [TENANT_A, []])).length, 3)
+  })
+})
+
+// ── The row total: the rollup over actor types ──────────────────────────────
+// bob_cell_rollup is per (metric, actor_type), so bob-web painted each matrix
+// row's total with a rule of its own (Bob-New ESTADO, P-3). bob_cell_row_total
+// is that rule in the database, read from bob_cell_state: §6 over channels,
+// time and actor types, in §2's order. A not_applicable actor is left out of a
+// row unless every actor of it is not_applicable: an actor that cannot produce
+// a metric by definition does not make the row inapplicable.
+const RANK = { not_applicable: 1, not_configured: 2, pending: 3, not_observed: 4, observed: 5 }
+const STATE_AT = Object.fromEntries(Object.entries(RANK).map(([s, r]) => [r, s]))
+
+async function rowTotal(orgId, channels, frame) {
+  return (await asApp(orgId,
+    'SELECT * FROM bob.bob_cell_row_total($1, $2::uuid[], $3, $4)',
+    [orgId, channels, frame.from, frame.to])).map(norm)
+}
+
+// The rule, written again from the spec in JS, over bob_cell_state's cells.
+function rowOracle(list) {
+  const out = {}
+  const byMetric = Map.groupBy(list, (c) => c.metric)
+  const reasonsAt = (cs, rank) =>
+    [...new Set(cs.filter((c) => RANK[c.state] === rank).flatMap((c) => c.reasons))].sort()
+  const standing = (cs) => (cs.some((c) => c.state === 'observed') ? 5 : Math.min(...cs.map((c) => RANK[c.state])))
+  for (const [metric, all] of byMetric) {
+    const counted = all.filter((c) => c.state !== 'not_applicable')
+    const pool = counted.length ? counted : all
+    const rank = standing(pool)
+    const observed = pool.filter((c) => c.state === 'observed')
+    const chans = Map.groupBy(pool, (c) => c.channel_id)
+    const excluded = [...chans].filter(([, cs]) => standing(cs) !== 5)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([id, cs]) => ({ channel_id: id, state: STATE_AT[standing(cs)], reasons: reasonsAt(cs, standing(cs)) }))
+    out[metric] = {
+      state: STATE_AT[rank],
+      reasons: reasonsAt(pool, rank),
+      value: rank === 5 ? observed.reduce((s, c) => s + c.value, 0) : null,
+      provisional: observed.some((c) => c.provisional),
+      n: [...chans.values()].filter((cs) => standing(cs) === 5).length,
+      m: chans.size,
+      excluded,
+    }
+  }
+  return out
+}
+
+const shape = (r) => ({
+  state: r.state, reasons: [...r.reasons].sort(), value: r.value, provisional: r.provisional,
+  n: r.coverage.n, m: r.coverage.m,
+  excluded: r.coverage.excluded.map((e) => ({ ...e, reasons: [...e.reasons].sort() })),
+})
+
+describe('the row total · bob_cell_row_total, over actor types', () => {
+  const FN = `'bob.bob_cell_row_total(uuid, uuid[], timestamptz, timestamptz)'::regprocedure::oid`
+
+  test('it reads bob_cell_state, through pg_depend, and has a BEGIN ATOMIC body', async () => {
+    assert.equal(await reaches(FN, CELL), true)
+    const { rows: [{ atomic, definer }] } = await db.query(
+      `SELECT prosqlbody IS NOT NULL AS atomic, prosecdef AS definer FROM pg_proc WHERE oid = ${FN}`)
+    assert.deepEqual({ atomic, definer }, { atomic: true, definer: false })
+  })
+
+  test('bob_app and authenticated execute it; PUBLIC, anon, bob_feeder and bob_ai_ro do not', async () => {
+    const { rows } = await db.query(`
+      SELECT r, has_function_privilege(r, ${FN}, 'EXECUTE') AS can
+        FROM unnest(ARRAY['bob_app', 'authenticated', 'anon', 'bob_feeder', 'bob_ai_ro']) r`)
+    assert.deepEqual(Object.fromEntries(rows.map((x) => [x.r, x.can])),
+      { bob_app: true, authenticated: true, anon: false, bob_feeder: false, bob_ai_ro: false })
+    const { rows: [{ pub }] } = await db.query(`
+      SELECT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                      WHERE p.oid = ${FN} AND a.grantee = 0) AS pub`)
+    assert.equal(pub, false)
+  })
+
+  test('one row per metric, with the rule of the spec, against an oracle', async () => {
+    const H3 = { from: '2026-11-18T12:00:00Z', to: '2026-11-18T15:00:00Z' }
+    const cases = [
+      [A_CHANNELS, AFTERNOON], [A_CHANNELS, H3], [[VOICE], DAY], [[WEBSITE], DAY],
+      [[WHATSAPP], H3], [[CHAT, APP], AFTERNOON], [[WHATSAPP, VOICE, WEBSITE], AFTERNOON],
+    ]
+    const seen = new Set()
+    for (const [chans, frame] of cases) {
+      const want = rowOracle(await cells(TENANT_A, chans, frame))
+      const got = await rowTotal(TENANT_A, chans, frame)
+      assert.deepEqual(got.map((r) => r.metric).sort(), Object.keys(want).sort())
+      for (const r of got) {
+        assert.equal(r.org_id, TENANT_A)
+        const { excluded, ...w } = want[r.metric]
+        const g = shape(r)
+        assert.deepEqual(g, { ...w, excluded }, `${r.metric} over ${chans.length} channels`)
+        seen.add(r.state)
+      }
+    }
+    for (const s of ['not_configured', 'pending', 'observed']) assert.ok(seen.has(s), `never reached ${s}`)
+  })
+
+  test('it agrees with the per-actor rollup', async () => {
+    const totals = await rowTotal(TENANT_A, A_CHANNELS, AFTERNOON)
+    const actors = Map.groupBy(await rollup(TENANT_A, A_CHANNELS, AFTERNOON), (r) => r.metric)
+    let withInapplicable = 0
+    for (const t of totals) {
+      const rows = actors.get(t.metric)
+      const counted = rows.filter((r) => r.state !== 'not_applicable')
+      const pool = counted.length ? counted : rows
+      const obs = pool.filter((r) => r.state === 'observed')
+      assert.equal(t.state, obs.length ? 'observed' : STATE_AT[Math.min(...pool.map((r) => RANK[r.state]))], t.metric)
+      assert.equal(t.value, obs.length ? obs.reduce((s, r) => s + r.value, 0) : null, t.metric)
+      assert.equal(t.provisional, obs.some((r) => r.provisional), t.metric)
+      if (counted.length && counted.length < rows.length) {
+        withInapplicable++
+        assert.notEqual(t.state, 'not_applicable', `${t.metric}: an inapplicable actor took the row`)
+      }
+    }
+    assert.ok(withInapplicable > 0, 'no row had an inapplicable actor beside applicable ones')
+  })
+
+  test('R7 · an empty selection: not_applicable, no_channels_selected, one row per metric', async () => {
+    const list = await rowTotal(TENANT_A, [], AFTERNOON)
+    const metrics = new Set((await rollup(TENANT_A, [], AFTERNOON)).map((r) => r.metric))
+    assert.deepEqual(list.map((r) => r.metric).sort(), [...metrics].sort())
+    for (const r of list) {
+      assert.deepEqual([r.state, r.reasons, r.value, r.provisional, r.coverage],
+        ['not_applicable', ['no_channels_selected'], null, false, { n: 0, m: 0, excluded: [] }])
+    }
+  })
+
+  test('under A\'s claim, B\'s channels give nothing', async () => {
+    assert.deepEqual(await rowTotal(TENANT_A, B_CHANNELS, AFTERNOON), [])
+    assert.ok((await rowTotal(TENANT_B, B_CHANNELS, AFTERNOON)).length > 0)
+  })
+})
