@@ -1134,6 +1134,33 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
     assert.deepEqual(r.coverage, { n: 0, m: 1, excluded: [{ channel_id: WEBSITE, state: 'not_configured', reasons: ['mix_not_declared'] }] })
   })
 
+  // FR-11 over the row, by hand (second review of #103). The fixture always
+  // has a non-absent actor on every channel (arep has no mix), so the branch
+  // where a channel has declared-absent actors only is set up here: asa and
+  // arep declared absent on the website, beside human, which already is.
+  test('a channel whose actors are all declared absent is that channel\'s observed 0', async () => {
+    const [alone, beside] = await inTx(async () => {
+      await db.query(`INSERT INTO bob.channel_actor_mix (org_id, channel_id, actor_type, present)
+                      VALUES ($1, $2, 'asa', false), ($1, $2, 'arep', false)
+                      ON CONFLICT (org_id, channel_id, actor_type) DO UPDATE SET present = false`,
+      [TENANT_A, WEBSITE])
+      await db.query('SELECT set_config($1, $2, true)',
+        ['request.jwt.claims', JSON.stringify({ org_id: TENANT_A })])
+      await db.query('SET LOCAL ROLE bob_app')
+      const q = (chans) => db.query(
+        `SELECT * FROM bob.bob_cell_row_total($1, $2::uuid[], $3, $4) WHERE metric = 'resolved'`,
+        [TENANT_A, chans, EVENING.from, EVENING.to]).then((r) => norm(r.rows[0]))
+      return [await q([WEBSITE]), await q([WEBSITE, APP])]
+    })
+    assert.deepEqual([alone.state, alone.reasons, alone.value, alone.provisional],
+      ['observed', ['actor_not_present'], 0, false])
+    assert.deepEqual(alone.coverage, { n: 1, m: 1, excluded: [] })
+    assert.equal(beside.state, 'observed')
+    assert.equal(beside.coverage.n, 1)
+    assert.equal(beside.coverage.m, 2)
+    assert.deepEqual(beside.coverage.excluded.map((e) => e.channel_id), [APP])
+  })
+
   test('R7 · an empty selection: not_applicable, no_channels_selected, one row per metric', async () => {
     const list = await rowTotal(TENANT_A, [], AFTERNOON)
     const metrics = new Set((await rollup(TENANT_A, [], AFTERNOON)).map((r) => r.metric))
@@ -1147,5 +1174,17 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
   test('under A\'s claim, B\'s channels give nothing', async () => {
     assert.deepEqual(await rowTotal(TENANT_A, B_CHANNELS, AFTERNOON), [])
     assert.ok((await rowTotal(TENANT_B, B_CHANNELS, AFTERNOON)).length > 0)
+  })
+
+  // As M-4 for Available: a new function does not answer for an organization
+  // the caller cannot see, with or without channels (second review of #103).
+  test('under A\'s claim, B and an unknown org are refused, 22023, with or without channels', async () => {
+    const refusedTotal = (org, chans) => asApp(TENANT_A,
+      'SELECT * FROM bob.bob_cell_row_total($1, $2::uuid[], $3, $4)', [org, chans, AFTERNOON.from, AFTERNOON.to])
+      .then(() => null, (e) => e.code)
+    for (const [org, chans] of [[TENANT_B, B_CHANNELS], [TENANT_B, []], [TENANT_B, null],
+      [null, A_CHANNELS], ['cccccccc-0000-4000-8000-0000000000ff', []]]) {
+      assert.equal(await refusedTotal(org, chans), '22023', `${org} with ${JSON.stringify(chans)}`)
+    }
   })
 })

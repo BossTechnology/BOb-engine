@@ -5731,12 +5731,15 @@ lanzar un error; `bob_available_state` lo llama como filtro de una sola vez y
 conserva su cuerpo `BEGIN ATOMIC`, su firma, sus columnas y sus permisos. Nadie
 en bob-web la llama; sus consumidores son los tests del Slice 3.
 
-**No cambia.** `bob_cell_state`, `bob_cell_rollup` y el total nuevo no
-rechazan una organización ajena. Con canales, responden vacío para los de otra
-organización (RLS). Con la selección vacía, el rollup y el total responden la
-fila R7 de cada métrica (`not_applicable`, `no_channels_selected`) con el
-`org_id` que se les dio, exista o no: nada medido y nada que distinga si existe.
-Si se quiere el mismo rechazo en ellas, es otra migración.
+**El total nuevo también rechaza.** `bob_cell_row_total` llama al mismo
+chequeo, con canales y sin ellos (segunda revisión de #103).
+
+**No cambia.** `bob_cell_state` y `bob_cell_rollup` no rechazan una
+organización ajena. Con canales, responden vacío para los de otra organización
+(RLS). Con la selección vacía, el rollup responde la fila R7 de cada métrica
+(`not_applicable`, `no_channels_selected`) con el `org_id` que se le dio,
+exista o no: nada medido y nada que distinga si existe. Si se quiere el mismo
+rechazo en ellas, es otra migración.
 
 ### F-70 · M-6 · PUBLIC tiene TEMP en la base, y `bob_migrador` no lo puede quitar · para Bzzz y Henry
 
@@ -5771,11 +5774,10 @@ rule lives in TypeScript»).
 **Qué es** (`20261209120100_slice3_row_total.sql`). El §6 también sobre los
 tipos de actor, leído de `bob_cell_state`: una fila por métrica con
 `org_id, metric, state, reasons, value, provisional, coverage`.
-- En cada canal se dejan fuera las celdas de los actores que no pueden producir
-  la métrica (`not_applicable`) y las de los declarados ausentes (`observed` 0
-  con `actor_not_present`), mientras otro actor tenga celda ahí. Si un canal
-  solo tiene ausentes, son su 0 observado (FR-11); si solo tiene
-  `not_applicable`, eso. `not_applicable` es del par `(metric, actor_type)`
+- En cada canal cuentan las celdas de los actores que pueden producir la
+  métrica y no están declarados ausentes. Si no hay ninguna, las de los
+  ausentes (`observed` 0 con `actor_not_present`: el 0 observado del canal,
+  FR-11); si tampoco, las `not_applicable`. `not_applicable` es del par `(metric, actor_type)`
   (§3, paso 1): si contara, el total de Resolved sería siempre
   `not_applicable`, porque el cliente no resuelve (la web ya lo dejaba fuera).
   El cero de un ausente tampoco puede pintar la fila observada mientras el actor
@@ -5808,17 +5810,21 @@ tiene el patrón de subconsultas que se quitó aquí; no se toca en este PR.
 
 **Lo que no se ejercita.** La rama «todas las celdas de un canal son
 `not_applicable`» no se alcanza con el catálogo de hoy (toda métrica con grano
-de actor tiene un actor aplicable).
+de actor tiene un actor aplicable). Dos mutantes dan lo mismo y no pueden verse:
+poner al ausente en el mismo nivel que el `not_applicable` (sus celdas no traen
+motivos ni valor, y la observada gana igual) y quitar el rechazo solo de la rama
+R7 (el filtro de la otra rama se evalúa una vez, sin filas, y ya rechaza).
 
-**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 14 tests;
+**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 16 tests;
 los dos que comprueban que la organización propia sigue respondiendo son de no
 regresión y pasaban antes, el resto se vio en rojo): el total contra un oráculo escrito otra
 vez en JS desde la regla sobre las celdas de `bob_cell_state` (nueve selecciones
 y marcos, con el orden exacto de los motivos), el caso de la revisión escrito a
-mano, contra el rollup por actor, R7, tenancy, `pg_depend` y permisos; y
+mano, un canal con todos sus actores declarados ausentes (FR-11, escrito a mano
+en una transacción, porque el fixture siempre tiene un actor sin mezcla), contra el rollup por actor, R7, tenancy, `pg_depend` y permisos; y
 M-4 con `bob_app` y `authenticated`, también con la selección vacía o NULL.
 
-**Sabotajes, todos en rojo** (y vueltos atrás: 61 de 61):
+**Sabotajes, todos en rojo** (y vueltos atrás: 63 de 63):
 
 | Sabotaje | Lo atrapa |
 |---|---|
@@ -5834,6 +5840,8 @@ M-4 con `bob_app` y `authenticated`, también con la selección vacía o NULL.
 | el `not_applicable` cuenta en el pool | el oráculo, el rollup y el caso a mano |
 | motivos en orden alfabético | el oráculo |
 | `n` cuenta todos los canales (regla nueva) | el oráculo y el caso a mano |
+| el ausente por debajo del `not_applicable` | FR-11 a mano |
+| el total sin rechazo de organización | el rechazo del total |
 
 Dos mutantes no se ven y no pueden verse: sumar `value` sin filtrar por
 `observed`, y `provisional` sobre todas las celdas. Las celdas sin observar

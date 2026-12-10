@@ -34,6 +34,10 @@
 -- An empty selection is not_applicable, with no_channels_selected (R7), one
 -- row per metric the rollup lists.
 --
+-- An organization the caller cannot see is refused (22023), with or without
+-- channels, through bob_require_visible_org, as bob_available_state (M-4,
+-- F-69, migration 20261209120000). bob_cell_rollup does not refuse yet.
+--
 -- Channel figures (actor_type NULL: sentiment, health) have one actor grain,
 -- so their total is the rollup's row, without the actor_type column.
 --
@@ -152,18 +156,22 @@ BEGIN ATOMIC
     FROM metric_rank mr
     JOIN metric_reasons rs ON rs.metric = mr.metric
     LEFT JOIN metric_excluded me ON me.metric = mr.metric
+   WHERE bob.bob_require_visible_org(p_org)
   UNION ALL
   -- R7: nothing selected. The rollup's own answer, one row per metric.
   SELECT DISTINCT n.org_id, n.metric, n.state, n.reasons, n.value, n.provisional, n.coverage
     FROM bob.bob_cell_rollup(p_org, p_channels, p_from, p_to) n
-   WHERE cardinality(coalesce(p_channels, ARRAY[]::uuid[])) = 0;
+   WHERE cardinality(coalesce(p_channels, ARRAY[]::uuid[])) = 0
+     AND bob.bob_require_visible_org(p_org);
 END;
 
 COMMENT ON FUNCTION bob.bob_cell_row_total(UUID, UUID[], TIMESTAMPTZ, TIMESTAMPTZ) IS
   'Slice 3 spec §6 over actor types: the total of a matrix row, read from '
-  'bob_cell_state. Per channel, not_applicable and declared-absent actors are '
-  'left out while another actor has a cell; observed if any cell is, otherwise '
-  'the first state in §2''s order; coverage "n of m channels". Invoker, under RLS.';
+  'bob_cell_state. Per channel, the pool is the applicable actors not declared '
+  'absent; if none, the absent ones (FR-11); if none, the not_applicable ones. '
+  'Observed if any cell of the pool is, otherwise the first state in §2''s order; '
+  'coverage "n of m channels". Refuses an organization the caller cannot see. '
+  'Invoker, under RLS.';
 
 -- Postgres hands EXECUTE on a new function to PUBLIC. Taken back, then given,
 -- as bob_cell_rollup's.
