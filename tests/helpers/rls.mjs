@@ -381,6 +381,7 @@ export const STAGING_GRANTS = {
   bob_feeder: ['INSERT'],
   bob_app: ['SELECT', 'DELETE'],
   bob_ai_ro: [],
+  bob_evaluador: [],
   anon: [],
   authenticated: [],
   service_role: [],
@@ -459,7 +460,7 @@ export async function tenantTablesUnreadableByApi(client) {
 // policies say. So no role the application runs as holds it, on any tenant
 // table in any schema, partitions included. Read with has_table_privilege, so a
 // grant to PUBLIC or through a role counts.
-export const NEVER_TRUNCATES = ['anon', 'authenticated', 'bob_app', 'bob_feeder', 'bob_ai_ro']
+export const NEVER_TRUNCATES = ['anon', 'authenticated', 'bob_app', 'bob_feeder', 'bob_ai_ro', 'bob_evaluador']
 
 // The tables a tenant is (organizations, F-46) are included: TRUNCATE there
 // empties every customer at once.
