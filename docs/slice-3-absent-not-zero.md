@@ -322,7 +322,10 @@ out while another actor has a cell there: inapplicability belongs to the pair
 the row observed while the actor that works the channel is pending or not
 configured (absent is not zero). A channel with absent actors only is their
 observed 0 (FR-11). Coverage counts a channel as observed when any actor of its
-pool is observed in it.
+pool is observed in it. Its reasons follow §3 step 2's order first, then the others. An
+organization the caller cannot see is refused (22023), as Available's
+translation is; with no visible channel among those asked, or an empty frame,
+it returns no rows, and a missing row is no figure, never a zero.
 
 ## 7 · Where it lives (G7)
 

@@ -709,6 +709,7 @@ describe('§7 · every Slice 7 function is invoker, SQL-bodied and granted as Sl
         } catch (e) {
           await db.query('ROLLBACK TO SAVEPOINT crossed')
           assert.equal(e.code, '22023', `${f.proname} failed for tenant A: ${e.message}`)
+          assert.match(e.message, /needs an organization the caller can see/, f.proname)
           crossed = []
         }
         assert.deepEqual(crossed, [], `${f.proname} returned tenant B's rows to tenant A`)

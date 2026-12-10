@@ -5924,7 +5924,10 @@ conserva su cuerpo `BEGIN ATOMIC`, su firma, sus columnas y sus permisos. Nadie
 en bob-web la llama; sus consumidores son los tests del Slice 3.
 
 **El total nuevo también rechaza.** `bob_cell_row_total` llama al mismo
-chequeo, con canales y sin ellos (segunda revisión de #103).
+chequeo, con canales y sin ellos (segunda revisión de #103). Si la organización
+es la del llamador pero no ve ninguno de los canales pedidos, o el marco está
+vacío, responde cero filas: ni R7 ni rechazo. Una fila que falta no es un 0;
+bob-web tiene que pintarla como sin dato.
 
 **No cambia.** `bob_cell_state` y `bob_cell_rollup` no rechazan una
 organización ajena. Con canales, responden vacío para los de otra organización
@@ -5933,7 +5936,7 @@ organización ajena. Con canales, responden vacío para los de otra organizació
 exista o no: nada medido y nada que distinga si existe. Si se quiere el mismo
 rechazo en ellas, es otra migración.
 
-### F-70 · M-6 · PUBLIC tiene TEMP en la base, y `bob_migrador` no lo puede quitar · para Bzzz y Henry
+### F-75 · M-6 · PUBLIC tiene TEMP en la base, y `bob_migrador` no lo puede quitar · para Bzzz y Henry
 
 **Medido.** La base `postgres` tiene `=Tc/postgres`: PUBLIC puede conectarse y
 crear objetos temporales. Como `bob_migrador` (NOSUPERUSER, NOCREATEROLE, con
@@ -5979,8 +5982,12 @@ tipos de actor, leído de `bob_cell_state`: una fila por métrica con
   ahora sale `not_configured` con `mix_not_declared`).
 - `observed` si alguna celda lo está; si no, el primer estado en el orden del §2.
 - `value`: la suma de las celdas observadas; NULL si no hay ninguna.
-- `provisional` si alguna observada lo es; `reasons` como en `bob_cell_rollup`
-  (posición, primer bucket, nombre). `coverage`: `n` son los canales con alguna
+- `provisional` si alguna observada lo es. `reasons`: primero en el orden del
+  §3, paso 2 (quién puede arreglarlo, §2), y los demás por posición, primer
+  bucket y nombre. La posición dentro de una celda no basta al juntar actores
+  con listas distintas: la tercera revisión de #103 midió el total de
+  `abandoned` en WEBSITE con `idle_bound_not_declared` antes de
+  `mix_not_declared`, al revés que cada celda. `coverage`: `n` son los canales con alguna
   celda observada; `m`, los que devuelve `bob_cell_state` para la métrica (los
   seleccionados que el llamador ve, no todos los seleccionados), como en el
   rollup.
@@ -5999,6 +6006,9 @@ agregan con `GROUP BY`, no con una subconsulta por grupo (la revisión midió
 celdas: 16,6 s, con `bob_cell_state` sola en 3,3 s. Para marcos de un mes queda
 abierto lo del §10 (materializar si el `EXPLAIN` lo pide). `bob_cell_rollup`
 tiene el patrón de subconsultas que se quitó aquí; no se toca en este PR.
+`authenticated` tiene `statement_timeout` de 8 s en la base local: un marco de
+un mes por PostgREST fallaría (57014). bob-web lee como `bob_app` desde el
+servidor, pero el marco que pida tiene que caber en su propio límite.
 
 **Lo que no se ejercita.** La rama «todas las celdas de un canal son
 `not_applicable`» no se alcanza con el catálogo de hoy (toda métrica con grano
@@ -6042,3 +6052,14 @@ traen `value` NULL y `provisional` falso, así que dan lo mismo.
 **En bob-web, después de fusionar.** Un PR de Bob-New que mueve
 `BOB_ENGINE_REF` al commit de `main` y cambia `totalState` por una lectura de
 `bob.bob_cell_row_total` (ADR 0007). No se abre hasta que Henry fusione este.
+
+### F-76 · `bob_cell_rollup` ordena los motivos por posición, no por el §3
+
+La tercera revisión de #103 lo encontró en el total y el total ya lo corrige
+(arriba). El rollup por actor tiene la misma regla entre canales: junta los
+motivos por la posición mínima que ocupan en alguna celda, el primer bucket y
+el nombre. Si dos canales dan listas distintas, puede poner un motivo que el
+cliente no arregla (`no_ground_truth`, `no_definition:*`) delante de uno que sí
+(`source_key_unset`). La interfaz muestra el primero y «and N more». No se
+cambia aquí: es `CREATE OR REPLACE` de una función que bob-web ya lee, y va en
+su propia migración, con el mismo test de orden que tiene el total.

@@ -23,8 +23,9 @@
 --                is declared absent, that channel is the observed 0 (FR-11).
 --   state        observed if any cell of the pool is; otherwise the first
 --                state, in §2's order, among the pool
---   reasons      the distinct reasons of the pool's cells in that state, in the
---                rollup's order (position, first bucket, name)
+--   reasons      the distinct reasons of the pool's cells in that state: first
+--                in §3 step 2's order (who can fix them, §2), then the others
+--                by position in a cell, first bucket and name
 --   value        the sum of the pool's observed cells; NULL when none is
 --   provisional  any observed cell of the pool is
 --   coverage     {"n": channels whose pool has an observed cell,
@@ -92,8 +93,17 @@ BEGIN ATOMIC
      GROUP BY p.org_id, p.metric, p.channel_id
   ),
   -- Every reason once per (metric, channel, rank), with where it first shows.
+  -- canon is its place in §3 step 2, the order of who can fix it (§2): a
+  -- reason's position inside one cell says nothing once actors with different
+  -- lists are gathered (third review of #103). The prefix before ':' is the
+  -- reason (capability_not_declared:<capability>). Other reasons (pending,
+  -- not_observed, observed) come after, by position, bucket and name.
   reason_at AS (
     SELECT p.metric, p.channel_id, p.rank, u.reason,
+           array_position(ARRAY['telemetry_not_started', 'source_key_unset', 'mix_not_declared',
+                                'capability_not_declared', 'idle_bound_not_declared',
+                                'no_ground_truth', 'no_definition'],
+                          split_part(u.reason, ':', 1)) AS canon,
            min(u.pos) AS pos, min(p.bucket_start) AS first_at
       FROM pool p
      CROSS JOIN LATERAL unnest(p.reasons) WITH ORDINALITY u(reason, pos)
@@ -101,7 +111,7 @@ BEGIN ATOMIC
   ),
   channel_reasons AS (
     SELECT pc.metric, pc.channel_id, pc.rank,
-           coalesce(array_agg(r.reason ORDER BY r.pos, r.first_at, r.reason)
+           coalesce(array_agg(r.reason ORDER BY r.canon NULLS LAST, r.pos, r.first_at, r.reason)
                       FILTER (WHERE r.reason IS NOT NULL), ARRAY[]::text[]) AS reasons
       FROM per_channel pc
       LEFT JOIN reason_at r
@@ -125,10 +135,11 @@ BEGIN ATOMIC
   -- The metric's reasons: those of the pool's cells in the metric's state.
   metric_reasons AS (
     SELECT mr.metric,
-           coalesce(array_agg(q.reason ORDER BY q.pos, q.first_at, q.reason)
+           coalesce(array_agg(q.reason ORDER BY q.canon NULLS LAST, q.pos, q.first_at, q.reason)
                       FILTER (WHERE q.reason IS NOT NULL), ARRAY[]::text[]) AS reasons
       FROM metric_rank mr
-      LEFT JOIN (SELECT r.metric, r.rank, r.reason, min(r.pos) AS pos, min(r.first_at) AS first_at
+      LEFT JOIN (SELECT r.metric, r.rank, r.reason, min(r.canon) AS canon,
+                        min(r.pos) AS pos, min(r.first_at) AS first_at
                    FROM reason_at r
                   GROUP BY r.metric, r.rank, r.reason) q
         ON q.metric = mr.metric AND q.rank = mr.rank

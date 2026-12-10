@@ -1035,10 +1035,10 @@ function rowOracle(list) {
     const chans = Map.groupBy(pool, (c) => c.channel_id)
     const excluded = [...chans].filter(([, cs]) => standing(cs) !== 5)
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([id, cs]) => ({ channel_id: id, state: STATE_AT[standing(cs)], reasons: reasonsAt(cs, standing(cs)) }))
+      .map(([id, cs]) => ({ channel_id: id, state: STATE_AT[standing(cs)], reasons: [...reasonsAt(cs, standing(cs))].sort() }))
     out[metric] = {
       state: STATE_AT[rank],
-      reasons: reasonsAt(pool, rank),
+      reasons: [...reasonsAt(pool, rank)].sort(),
       value: rank === 5 ? observed.reduce((s, c) => s + c.value, 0) : null,
       provisional: observed.some((c) => c.provisional),
       n: [...chans.values()].filter((cs) => standing(cs) === 5).length,
@@ -1049,9 +1049,11 @@ function rowOracle(list) {
   return out
 }
 
+// Reasons as sets here; their order has a test of its own.
 const shape = (r) => ({
-  state: r.state, reasons: r.reasons, value: r.value, provisional: r.provisional,
-  n: r.coverage.n, m: r.coverage.m, excluded: r.coverage.excluded,
+  state: r.state, reasons: [...r.reasons].sort(), value: r.value, provisional: r.provisional,
+  n: r.coverage.n, m: r.coverage.m,
+  excluded: r.coverage.excluded.map((e) => ({ ...e, reasons: [...e.reasons].sort() })),
 })
 
 describe('the row total · bob_cell_row_total, over actor types', () => {
@@ -1099,6 +1101,39 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
     for (const s of ['not_configured', 'pending', 'not_observed', 'observed']) {
       assert.ok(seen.has(s), `never reached ${s}`)
     }
+  })
+
+  // §2: reasons are ordered by who can fix them, and §3 step 2 fixes that
+  // order inside each cell. The total gathers them over actors and channels;
+  // it must never put two reasons the other way round from a cell that lists
+  // both (third review of #103: a first-position-then-name order did).
+  test('the reasons keep the order every cell gives them', async () => {
+    const H3 = { from: '2026-11-18T12:00:00Z', to: '2026-11-18T15:00:00Z' }
+    let pairs = 0
+    for (const [chans, frame] of [[A_CHANNELS, AFTERNOON], [A_CHANNELS, H3], [[WEBSITE], DAY],
+      [[VOICE, WEBSITE, APP], AFTERNOON], [[WEBSITE], EVENING]]) {
+      const list = await cells(TENANT_A, chans, frame)
+      const before = new Set()
+      for (const c of list) {
+        for (let i = 0; i < c.reasons.length; i++) {
+          for (let j = i + 1; j < c.reasons.length; j++) before.add(`${c.metric}|${c.reasons[i]}|${c.reasons[j]}`)
+        }
+      }
+      const check = (metric, reasons, where) => {
+        for (let i = 0; i < reasons.length; i++) {
+          for (let j = i + 1; j < reasons.length; j++) {
+            pairs++
+            assert.ok(!before.has(`${metric}|${reasons[j]}|${reasons[i]}`),
+              `${where}: ${reasons[j]} comes after ${reasons[i]}, against the cells`)
+          }
+        }
+      }
+      for (const t of await rowTotal(TENANT_A, chans, frame)) {
+        check(t.metric, t.reasons, t.metric)
+        for (const e of t.coverage.excluded) check(t.metric, e.reasons, `${t.metric} on ${e.channel_id}`)
+      }
+    }
+    assert.ok(pairs > 0, 'no total carried two reasons: the test is vacuous')
   })
 
   test('it agrees with the per-actor rollup', async () => {
