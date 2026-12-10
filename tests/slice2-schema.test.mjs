@@ -840,7 +840,7 @@ describe('§10 · nothing typed that must be declared', () => {
 // the way the runbook runs it, through the wrapper, against this stack, whose
 // owner is postgres. It leaves the grants revoked, which is the state wanted.
 describe('F-58 · the separate REVOKE step', () => {
-  const APP = ['anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro']
+  const APP = ['anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro', 'bob_evaluador']
   // Everything an application role holds on bob beyond SELECT, INSERT, UPDATE
   // and DELETE: by inheritance, in the ACL under any type (MAINTAIN on 17,
   // or one nobody has named yet), and REFERENCES on a column.

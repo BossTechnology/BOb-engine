@@ -7,9 +7,16 @@
 // writes, sets a role or loads a fixture: a customer box is never a test
 // database (§6.2: "The full suite never runs against a company box").
 
-// The three roles of Handoff §4.3 (P5 §3.1). This is the set the guard expects,
-// not the set it checks: the checked set is discovered from the catalog.
-export const BOB_ROLES = ['bob_ai_ro', 'bob_app', 'bob_feeder']
+// The three roles of Handoff §4.3 (P5 §3.1), and the fourth of ADR 0004
+// (Henry, 9 Dec): bob_evaluador, the timer that runs bob.bob_evaluate. This is
+// the set the guard expects, not the set it checks: the checked set is
+// discovered from the catalog.
+export const BOB_ROLES = ['bob_ai_ro', 'bob_app', 'bob_evaluador', 'bob_feeder']
+
+// The fourth role is bounded (ADR 0004): USAGE on schema bob and EXECUTE on
+// this one function, nothing else. evaluadorFindings asserts it.
+export const EVALUADOR = 'bob_evaluador'
+export const EVALUADOR_FUNCTION = 'bob.bob_evaluate(uuid)'
 
 // Supabase's own roles. The roles that hold a privilege in `bob` are found, not
 // listed; this list only says which of the found roles are not BOb's to answer
@@ -98,8 +105,10 @@ export async function rolesWithPrivilegeInBob(client, schema = 'bob') {
   return rows
 }
 
-// Guard "three roles, no more" (P5 §6.3). Returns findings; empty is green.
-export async function threeRolesFindings(client) {
+// Guard "four roles, no more" (P5 §6.3, three until ADR 0004). Returns
+// findings; empty is green. It includes evaluadorFindings, so the box check
+// sees the fourth role's bound too.
+export async function bobRolesFindings(client) {
   const findings = []
   const found = await rolesWithPrivilegeInBob(client)
   const ours = found.filter((r) => !SUPABASE_ROLES.has(r.rolname))
@@ -131,6 +140,100 @@ export async function threeRolesFindings(client) {
     // of the grant matrix, whether the other role is privileged or not.
     for (const other of a.can_become) findings.push(`${a.rolname} can become ${other}`)
   }
+  // A finding both guards make (a membership of bob_evaluador) is said once.
+  return [...new Set([...findings, ...await evaluadorFindings(client)])]
+}
+
+// ADR 0004 · bob_evaluador holds USAGE on schema bob and EXECUTE on
+// bob.bob_evaluate(uuid), each without grant option, and nothing else; and no
+// other role can execute any bob_evaluate* function. Returns findings; empty
+// is green.
+//
+// "Nothing else" is discovered, not listed: every object the role owns, holds
+// a privilege on (a column included) or is named in by a policy or a default
+// privilege is in pg_shdepend, for this database and for shared objects (a
+// database, a tablespace). Then its attributes, its memberships and its role
+// settings. Another database of the cluster is not read: the box check reads
+// the database it connects to, and so does this.
+//
+// PUBLIC is not bob_evaluador: what PUBLIC holds, it holds for every role, and
+// F-19's checks answer for it. Except on bob_evaluate*, where the effective
+// privilege is read (has_function_privilege counts PUBLIC).
+export async function evaluadorFindings(client) {
+  const { rows: [r] } = await client.query(`
+    SELECT oid, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication, rolconnlimit
+      FROM pg_roles WHERE rolname = $1`, [EVALUADOR])
+  if (!r) return [`${EVALUADOR} does not exist: on a box the alta creates it (ADR 0004)`]
+  const findings = []
+  for (const [col, word] of [['rolsuper', 'SUPERUSER'], ['rolbypassrls', 'BYPASSRLS'],
+    ['rolcreatedb', 'CREATEDB'], ['rolcreaterole', 'CREATEROLE'], ['rolreplication', 'REPLICATION']]) {
+    if (r[col]) findings.push(`${EVALUADOR} is ${word}`)
+  }
+  if (r.rolconnlimit !== 1) findings.push(`${EVALUADOR} has connection limit ${r.rolconnlimit}, not 1`)
+
+  const { rows: become } = await client.query(`
+    SELECT pg_get_userbyid(roleid) AS other FROM pg_auth_members WHERE member = $1 ORDER BY 1`, [r.oid])
+  for (const b of become) findings.push(`${EVALUADOR} can become ${b.other}`)
+
+  const { rows: settings } = await client.query(`
+    SELECT coalesce((SELECT datname FROM pg_database WHERE oid = s.setdatabase), 'every database') AS db,
+           array_to_string(s.setconfig, ', ') AS config
+      FROM pg_db_role_setting s WHERE s.setrole = $1 ORDER BY 1`, [r.oid])
+  for (const s of settings) findings.push(`${EVALUADOR} has a role setting (${s.db}): ${s.config}`)
+
+  const { rows: [fn] } = await client.query(`SELECT to_regprocedure($1)::oid AS oid`, [EVALUADOR_FUNCTION])
+  if (!fn.oid) findings.push(`${EVALUADOR_FUNCTION} does not exist`)
+
+  const { rows: deps } = await client.query(`
+    SELECT d.deptype, d.objsubid, d.classid = 'pg_default_acl'::regclass AS default_acl,
+           (SELECT type || ' ' || identity FROM pg_identify_object(d.classid, d.objid, d.objsubid)) AS what,
+           (d.objsubid = 0 AND ((d.classid = 'pg_namespace'::regclass AND d.objid = to_regnamespace('bob'))
+             OR (d.classid = 'pg_proc'::regclass AND d.objid = $2::oid))) AS expected
+      FROM pg_shdepend d
+     WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = $1
+       AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+     ORDER BY 4`, [r.oid, fn.oid])
+  for (const d of deps) {
+    if (d.deptype === 'a' && d.expected) continue
+    const how = { o: 'owns', a: 'holds a privilege on', r: 'is named in a policy:', i: 'holds an initial privilege on' }[d.deptype]
+      ?? `depends (${d.deptype}) on`
+    findings.push(`${EVALUADOR} ${how} ${d.what}${d.default_acl ? ' (a default privilege)' : ''}`)
+  }
+
+  // The two it must hold, exactly, and without grant option.
+  const exact = async (label, sql, want) => {
+    const { rows } = await client.query(sql, [r.oid, fn.oid])
+    const held = rows.map((x) => x.privilege_type)
+    if (!held.includes(want)) findings.push(`${EVALUADOR} lacks ${want} on ${label}`)
+    for (const x of rows) {
+      if (x.privilege_type !== want) findings.push(`${EVALUADOR} holds ${x.privilege_type} on ${label}`)
+      else if (x.is_grantable) findings.push(`${EVALUADOR} holds ${want} on ${label} with grant option`)
+    }
+  }
+  await exact('schema bob', `
+    SELECT a.privilege_type, a.is_grantable FROM pg_namespace n, aclexplode(n.nspacl) a
+     WHERE n.nspname = 'bob' AND a.grantee = $1 AND $2::oid IS DISTINCT FROM 0 ORDER BY 1`, 'USAGE')
+  if (fn.oid) {
+    await exact(EVALUADOR_FUNCTION, `
+      SELECT a.privilege_type, a.is_grantable FROM pg_proc p, aclexplode(p.proacl) a
+       WHERE p.oid = $2::oid AND a.grantee = $1 ORDER BY 1`, 'EXECUTE')
+  }
+
+  // Nobody else runs the evaluator (Slice 5 §9 for the application roles), and
+  // bob_evaluador nothing but bob_evaluate(uuid): every bob_evaluate* function,
+  // in any schema, against every role that is not a superuser, a pg_ built-in,
+  // the function's owner or one who can act as the owner.
+  const { rows: who } = await client.query(`
+    SELECT r.rolname, format('%s.%s(%s)', n.nspname, p.proname, oidvectortypes(p.proargtypes)) AS fn
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      JOIN pg_roles r ON NOT r.rolsuper AND r.rolname NOT LIKE 'pg\\_%'
+                     AND NOT pg_has_role(r.oid, p.proowner, 'USAGE')
+     WHERE p.proname LIKE 'bob\\_evaluate%'
+       AND has_function_privilege(r.oid, p.oid, 'EXECUTE')
+       AND NOT (r.oid = $1 AND p.oid = $2::oid)
+     ORDER BY 1, 2`, [r.oid, fn.oid])
+  for (const w of who) findings.push(`${w.rolname} can execute ${w.fn}`)
   return findings
 }
 
