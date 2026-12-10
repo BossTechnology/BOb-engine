@@ -350,14 +350,22 @@ waits for a person.
   still holds it: on a box the grant was made by the chain's owner and
   `bob_migrador` pushes the resto, and a REVOKE of someone else's grant only
   warns (as F-58 checks its own).
-- **Verification attests the ruling.** The application still inserts
-  bindings and edits `type`, `ref` and `config`, so it could declare a new
-  binding `mutative = false`, or repoint a verified non-mutative binding at a
-  mutative action. So any change to `type`, `ref`, `config` or `mutative`
-  sends the binding back to `unverified` (the verification trigger is
-  extended), and a new binding starts `unverified`. Only a verified binding
-  drains (§7.3), and verification is the owner's: what reaches a transmitter
-  is what a person verified, ruling included.
+- **Verification attests the ruling (A12).** The application still inserts
+  bindings and edits `type`, `reference` and `binding`, so it could declare a
+  new binding `mutative = false`, or repoint a verified non-mutative binding
+  at a mutative action. Today a new binding already starts `unverified`, and
+  RS-32 (`20261121100100`) already sends it back there when `type`,
+  `reference` or `binding` change. Phase 1 adds `mutative` to that trigger
+  (its new version in `bob`, F-51). That is not enough while the application
+  can verify: `public.bob_autobotz_record_verification(uuid, boolean, text)`
+  is SECURITY DEFINER and `bob_app` and `authenticated` hold EXECUTE on it, so
+  the application could declare, verify and drain on its own. **So both lose
+  EXECUTE on it**, and the migration checks `has_function_privilege` and
+  raises if either keeps it. Verifying becomes the owner's, by provisioning,
+  as `scripts/provision-user.mjs` is for users. Only a verified binding drains
+  (§7.3): what reaches a transmitter is what a person verified, ruling
+  included. Consumer check: the Verify button in Bob-New calls this function
+  and stops working until it goes through the operator.
 - `requires_approval` keeps its meaning for a non-mutative binding: it waits
   too.
 
@@ -501,9 +509,12 @@ against a sabotage.
     non-mutative.
 32a. `bob_app` and `authenticated` cannot UPDATE `autobotz.mutative`.
 32b. `UPDATE ... SET state = 'drained', mutative = false` as `bob_app` raises.
-32c. Changing `type`, `ref`, `config` or `mutative` of a verified binding as
-    `bob_app` sends it to `unverified`, and its `queued` intentions stop
-    draining; a binding `bob_app` inserts starts `unverified`.
+32c. Changing `mutative` of a verified binding as the owner sends it to
+    `unverified` (as RS-32 already does for `type`, `reference` and
+    `binding`), and its `queued` intentions stop draining.
+32e. `bob_app` and `authenticated` cannot execute
+    `bob_autobotz_record_verification`, and the migration raises if either
+    still can (sabotaged by a grant from another grantor).
 32d. The migration raises if, after its REVOKE, either role still holds UPDATE
     on `autobotz.mutative` (sabotaged by a grant from another grantor).
 33. A disabled, stale or unverified binding's `queued` intention is not
@@ -579,4 +590,5 @@ Each with the recommended option first. The body assumes it.
 | A8 | A `queued` intention whose binding became disabled, stale or unverified? | Not drained, stays `queued`, `box-check` reports it after an hour (risk: late delivery if the binding comes back) | Drained anyway (the transmitter decides), or a new state (`expired`) that needs a wider transition |
 | A9 | Who drains in phase 1? | `bob_app`, as today; the transmitter lives outside BOb | A fifth role for the transmitter, like `bob_evaluador` |
 | A10 | Do Alert and Alarm responses (email, SMS) go through the outbox? | No, not in phase 1 | Yes, as non-mutative intentions, which moves notification sending into the drain |
+| A12 | Who verifies a binding, now that verifying is what lets an action leave? | The owner, by provisioning: the application loses EXECUTE on `bob_autobotz_record_verification` | Verify stays the application's, and then `mutative` is the owner's alone, on INSERT too, so the application cannot register a binding at all |
 | A11 | The defaults of §3.3 (3.5 / 5, 14 days, 48 cells) | To Federico as a proposal; rules state their values until he signs | Ship them as column defaults now |

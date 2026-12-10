@@ -5670,8 +5670,12 @@ ninguna migración ni test todavía. Dos hallazgos (F-64 a F-72 ya están en `ma
   acción mutativa que nadie aprobó. La spec lo cierra en admisión (queda
   `awaiting_approval` y la fila guarda `mutative`, con las filas previas
   marcadas como mutativas) y en la transición (se niega `drained`), y
-  `bob_app` deja de poder cambiar `autobotz.mutative`. Todo antes de que exista
-  transmisor (§7).
+  `bob_app` deja de poder cambiar `autobotz.mutative`. Cambiar `mutative`
+  devuelve el binding a `unverified`, como RS-32 ya hace con `type`,
+  `reference` y `binding`. `bob_app` y `authenticated` pierden EXECUTE sobre
+  `bob_autobotz_record_verification`, porque si no la aplicación podría
+  declarar, verificar y drenar por su cuenta: verificar pasa a ser del dueño
+  (A12). Todo antes de que exista transmisor (§7).
 - **F-74 · `bob.anomaly_rules` tiene la forma de Bob-New y ninguna línea base.**
   `rule_type`, `condition`, `keywords` y `freq_threshold` describen reglas de
   palabras y de frecuencia; `name` es `''` por defecto, y nada en este repo la
