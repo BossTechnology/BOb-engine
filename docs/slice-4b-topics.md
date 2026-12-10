@@ -53,7 +53,9 @@ en el drone (D55).
 
 ---
 
-## 1 · Preguntas para Henry (P1 a P12, abiertas)
+## 1 · Preguntas para Henry (P1 a P12, contestadas en la ADR 0005)
+
+> Henry contestó las doce. Las respuestas están en `docs/adr/0005-temas-sin-texto-de-clientes.md`: sin `proj_terms` en v1, y P4 con el «analicé N» del drone. Lo que sigue queda como el planteamiento original.
 
 Ninguna tiene respuesta todavía. Cada una lleva una opción recomendada cuando la
 hay, para que contestar sea elegir, no redactar.
