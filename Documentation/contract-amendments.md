@@ -5685,9 +5685,12 @@ lanzar un error; `bob_available_state` lo llama como filtro de una sola vez y
 conserva su cuerpo `BEGIN ATOMIC`, su firma, sus columnas y sus permisos. Nadie
 en bob-web la llama; sus consumidores son los tests del Slice 3.
 
-**No cambia.** `bob_cell_state`, `bob_cell_rollup` y el total nuevo responden
-vacío para los canales de otra organización (RLS), sin rechazar. No dicen nada
-medido; si se quiere el mismo rechazo en ellas, es otra migración.
+**No cambia.** `bob_cell_state`, `bob_cell_rollup` y el total nuevo no
+rechazan una organización ajena. Con canales, responden vacío para los de otra
+organización (RLS). Con la selección vacía, el rollup y el total responden la
+fila R7 de cada métrica (`not_applicable`, `no_channels_selected`) con el
+`org_id` que se les dio, exista o no: nada medido y nada que distinga si existe.
+Si se quiere el mismo rechazo en ellas, es otra migración.
 
 ### F-70 · M-6 · PUBLIC tiene TEMP en la base, y `bob_migrador` no lo puede quitar · para Bzzz y Henry
 
@@ -5722,32 +5725,54 @@ rule lives in TypeScript»).
 **Qué es** (`20261209120100_slice3_row_total.sql`). El §6 también sobre los
 tipos de actor, leído de `bob_cell_state`: una fila por métrica con
 `org_id, metric, state, reasons, value, provisional, coverage`.
-- Se dejan fuera las celdas `not_applicable` salvo que todas lo sean:
-  `not_applicable` es del par `(metric, actor_type)` (§3, paso 1), y un actor
-  que no puede producir una métrica no vuelve inaplicable la fila (si no, el
-  total de Resolved sería siempre `not_applicable`, porque el cliente no
-  resuelve). Es lo que ya hacía la web.
+- En cada canal se dejan fuera las celdas de los actores que no pueden producir
+  la métrica (`not_applicable`) y las de los declarados ausentes (`observed` 0
+  con `actor_not_present`), mientras otro actor tenga celda ahí. Si un canal
+  solo tiene ausentes, son su 0 observado (FR-11); si solo tiene
+  `not_applicable`, eso. `not_applicable` es del par `(metric, actor_type)`
+  (§3, paso 1): si contara, el total de Resolved sería siempre
+  `not_applicable`, porque el cliente no resuelve (la web ya lo dejaba fuera).
+  El cero de un ausente tampoco puede pintar la fila observada mientras el actor
+  que trabaja el canal está pendiente o sin configurar: ausente no es cero (§2).
+  La primera versión lo contaba, y la revisión de #103 lo encontró (WEBSITE,
+  `resolved`, 16:00–17:00 del 18 nov: salía `observed` 0 con cobertura 1 de 1;
+  ahora sale `not_configured` con `mix_not_declared`).
 - `observed` si alguna celda lo está; si no, el primer estado en el orden del §2.
-- `value`: la suma de las celdas observadas (los ceros por ausencia declarada
-  cuentan como ceros); NULL si no hay ninguna.
-- `provisional` si alguna observada lo es; `reasons` y `coverage` como en
-  `bob_cell_rollup`, con cada canal en la misma regla que la fila.
+- `value`: la suma de las celdas observadas; NULL si no hay ninguna.
+- `provisional` si alguna observada lo es; `reasons` como en `bob_cell_rollup`
+  (posición, primer bucket, nombre). `coverage`: `n` son los canales con alguna
+  celda observada; `m`, los que devuelve `bob_cell_state` para la métrica (los
+  seleccionados que el llamador ve, no todos los seleccionados), como en el
+  rollup.
 - Selección vacía (R7): `not_applicable` con `no_channels_selected`, una fila
   por métrica, la respuesta del rollup.
 - En `bob`, invoker bajo RLS, cuerpo `BEGIN ATOMIC`, EXECUTE para `bob_app` y
   `authenticated` y nadie más, como el rollup.
 
 **Diferencia con la regla de la web.** La web tomaba la cobertura del primer
-actor observado; aquí la cobertura es de la fila: un canal cuenta como observado
-si algún actor lo está en él.
+actor observado y contaba el cero de un ausente; aquí la cobertura es de la
+fila y el ausente no decide el estado.
 
-**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 11 tests,
-diez vistos en rojo antes de las migraciones; el que comprueba que la organización propia sigue respondiendo es de no regresión y pasaba antes): el total contra un oráculo escrito otra
-vez en JS desde la regla sobre las celdas de `bob_cell_state` (siete selecciones
-y marcos), contra el rollup por actor, R7, tenancy, `pg_depend` y permisos; y
-M-4 con `bob_app` y `authenticated`.
+**Rendimiento** (stack local, 5 canales, como `bob_app`). Los motivos se
+agregan con `GROUP BY`, no con una subconsulta por grupo (la revisión midió
+15,8 s para dos días). Dos días, 155 520 celdas: 0,7 s. Un mes, 2,4 millones de
+celdas: 16,6 s, con `bob_cell_state` sola en 3,3 s. Para marcos de un mes queda
+abierto lo del §10 (materializar si el `EXPLAIN` lo pide). `bob_cell_rollup`
+tiene el patrón de subconsultas que se quitó aquí; no se toca en este PR.
 
-**Sabotajes, todos en rojo** (y vueltos atrás: 58 de 58):
+**Lo que no se ejercita.** La rama «todas las celdas de un canal son
+`not_applicable`» no se alcanza con el catálogo de hoy (toda métrica con grano
+de actor tiene un actor aplicable).
+
+**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 14 tests;
+los dos que comprueban que la organización propia sigue respondiendo son de no
+regresión y pasaban antes, el resto se vio en rojo): el total contra un oráculo escrito otra
+vez en JS desde la regla sobre las celdas de `bob_cell_state` (nueve selecciones
+y marcos, con el orden exacto de los motivos), el caso de la revisión escrito a
+mano, contra el rollup por actor, R7, tenancy, `pg_depend` y permisos; y
+M-4 con `bob_app` y `authenticated`, también con la selección vacía o NULL.
+
+**Sabotajes, todos en rojo** (y vueltos atrás: 61 de 61):
 
 | Sabotaje | Lo atrapa |
 |---|---|
@@ -5759,6 +5784,10 @@ M-4 con `bob_app` y `authenticated`.
 | `n` cuenta todos los canales | el oráculo |
 | sin R7 | R7 |
 | EXECUTE a PUBLIC | permisos |
+| el ausente cuenta en el pool | el oráculo y el caso escrito a mano |
+| el `not_applicable` cuenta en el pool | el oráculo, el rollup y el caso a mano |
+| motivos en orden alfabético | el oráculo |
+| `n` cuenta todos los canales (regla nueva) | el oráculo y el caso a mano |
 
 Dos mutantes no se ven y no pueden verse: sumar `value` sin filtrar por
 `observed`, y `provisional` sobre todas las celdas. Las celdas sin observar

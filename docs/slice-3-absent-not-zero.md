@@ -315,10 +315,14 @@ and time:
 
 **The row total** (follow-up of 9 Dec). `bob_cell_row_total(org, channels[],
 from, to)` is the same rule over actor types as well: one row per metric, for
-the total column of the matrix. A `not_applicable` cell is left out unless every
-cell of the metric is `not_applicable`, since inapplicability belongs to the
-pair `(metric, actor_type)` (§3 step 1) and not to the row. Coverage counts a
-channel as observed when any actor is observed in it.
+the total column of the matrix. In each channel, the cells of actors that are
+`not_applicable` or declared absent (observed 0, `actor_not_present`) are left
+out while another actor has a cell there: inapplicability belongs to the pair
+`(metric, actor_type)` (§3 step 1), and an absent actor's zero must not paint
+the row observed while the actor that works the channel is pending or not
+configured (absent is not zero). A channel with absent actors only is their
+observed 0 (FR-11). Coverage counts a channel as observed when any actor of its
+pool is observed in it.
 
 ## 7 · Where it lives (G7)
 
@@ -497,7 +501,8 @@ rulings.
   the feeder writes it, is decided when Slice 7 is drawn. Either way the
   vocabulary is this one.
 - **Materialising** `bob_cell_state`, only if the `EXPLAIN` on a real frame
-  asks for it.
+  asks for it. Measured on 9 Dec, locally: the row total over a month of five
+  channels (2.4 million cells) takes 16.6 s, `bob_cell_state` alone 3.3 s.
 - **D-33** (rendering "rebuilt after it sealed") stays open. A rebuilt cell is
   still `observed`.
 - **F-34**, AREP ref resolution.

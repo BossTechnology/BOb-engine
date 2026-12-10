@@ -8,23 +8,29 @@
 -- state in §2's order). "No rule lives in TypeScript" (§7): this is that rule,
 -- in the database, read from bob_cell_state like the rollup beside it.
 --
--- Per metric, over every selected channel, bucket and actor type:
---   pool         the cells, leaving out the not_applicable ones unless every
---                cell of the metric is not_applicable. not_applicable is a
---                property of the pair (metric, actor_type) (§3 step 1): an
---                actor that cannot produce a metric does not make the row
---                inapplicable. Without it, Resolved's total would always be
---                not_applicable, because the customer never resolves.
+-- Per metric, over every channel bob_cell_state returns, bucket and actor type:
+--   pool         in each channel, the cells of the actors that can produce
+--                the metric and are not declared absent. When a channel has
+--                none, its declared-absent zeros (observed 0,
+--                actor_not_present); when it has none of those either, its
+--                not_applicable cells. not_applicable belongs to the pair
+--                (metric, actor_type) (§3 step 1): an actor that cannot
+--                produce a metric does not make the row inapplicable (else
+--                Resolved's total would always be not_applicable). An absent
+--                actor's zero does not paint the row observed while the actor
+--                that works the channel is pending or not configured: absent is
+--                not zero (§2; review of #103). Where every actor of a channel
+--                is declared absent, that channel is the observed 0 (FR-11).
 --   state        observed if any cell of the pool is; otherwise the first
 --                state, in §2's order, among the pool
 --   reasons      the distinct reasons of the pool's cells in that state, in the
 --                rollup's order (position, first bucket, name)
---   value        the sum of the observed cells (declared-absent zeros count as
---                the zeros they are); NULL when nothing is observed
---   provisional  any observed cell is
---   coverage     {"n": channels with an observed cell for any actor,
---                 "m": channels selected, "excluded": [{channel_id, state,
---                 reasons}, …]}, each channel standing as the row does
+--   value        the sum of the pool's observed cells; NULL when none is
+--   provisional  any observed cell of the pool is
+--   coverage     {"n": channels whose pool has an observed cell,
+--                 "m": channels bob_cell_state returned for the metric (the
+--                 selected ones the caller can see), "excluded": [{channel_id,
+--                 state, reasons}, …]}, each channel standing as the row does
 -- An empty selection is not_applicable, with no_channels_selected (R7), one
 -- row per metric the rollup lists.
 --
@@ -59,71 +65,93 @@ BEGIN ATOMIC
     SELECT s.*,
            CASE s.state WHEN 'not_applicable' THEN 1 WHEN 'not_configured' THEN 2
                         WHEN 'pending' THEN 3 WHEN 'not_observed' THEN 4
-                        WHEN 'observed' THEN 5 END AS rank
+                        WHEN 'observed' THEN 5 END AS rank,
+           CASE WHEN s.state = 'not_applicable' THEN 3
+                WHEN s.state = 'observed' AND 'actor_not_present' = ANY (s.reasons) THEN 2
+                ELSE 1 END AS tier
       FROM bob.bob_cell_state(p_org, p_channels, p_from, p_to) s
   ),
-  -- The pool: not_applicable cells only count when the metric has nothing else.
+  -- The pool: per channel, the best tier it has.
   pool AS (
     SELECT c.*
-      FROM cell c
-     WHERE c.rank > 1
-        OR NOT EXISTS (SELECT 1 FROM cell o WHERE o.metric = c.metric AND o.rank > 1)
+      FROM (SELECT c.*, min(c.tier) OVER (PARTITION BY c.metric, c.channel_id) AS best
+              FROM cell c) c
+     WHERE c.tier = c.best
   ),
   -- Each channel's standing for the row over the frame and the actors.
   per_channel AS (
-    SELECT p.metric, p.channel_id,
-           CASE WHEN bool_or(p.state = 'observed') THEN 5 ELSE min(p.rank) END AS rank
-      FROM pool p
-     GROUP BY p.metric, p.channel_id
-  ),
-  per_channel_reasons AS (
-    SELECT pc.metric, pc.channel_id, pc.rank,
-           ARRAY(SELECT q.reason
-                   FROM (SELECT u.reason, min(p.bucket_start) AS first_at, min(u.pos) AS pos
-                           FROM pool p
-                          CROSS JOIN LATERAL unnest(p.reasons) WITH ORDINALITY u(reason, pos)
-                          WHERE p.metric = pc.metric AND p.channel_id = pc.channel_id
-                            AND p.rank = pc.rank
-                          GROUP BY u.reason) q
-                  ORDER BY q.pos, q.first_at, q.reason) AS reasons
-      FROM per_channel pc
-  ),
-  per_metric AS (
-    SELECT p.org_id, p.metric,
+    SELECT p.org_id, p.metric, p.channel_id,
            CASE WHEN bool_or(p.state = 'observed') THEN 5 ELSE min(p.rank) END AS rank,
            sum(p.value) FILTER (WHERE p.state = 'observed') AS value,
            coalesce(bool_or(p.provisional) FILTER (WHERE p.state = 'observed'), false) AS provisional
       FROM pool p
-     GROUP BY p.org_id, p.metric
+     GROUP BY p.org_id, p.metric, p.channel_id
   ),
-  rolled AS (
-    SELECT pm.org_id, pm.metric,
-           (ARRAY['not_applicable', 'not_configured', 'pending', 'not_observed', 'observed'])[pm.rank] AS state,
-           ARRAY(SELECT q.reason
-                   FROM (SELECT u.reason, min(u.pos) AS pos, min(p.bucket_start) AS first_at
-                           FROM pool p
-                          CROSS JOIN LATERAL unnest(p.reasons) WITH ORDINALITY u(reason, pos)
-                          WHERE p.metric = pm.metric AND p.rank = pm.rank
-                          GROUP BY u.reason) q
-                  ORDER BY q.pos, q.first_at, q.reason) AS reasons,
-           pm.value, pm.provisional,
-           jsonb_build_object(
-             'n', (SELECT count(*) FROM per_channel pc
-                    WHERE pc.metric = pm.metric AND pc.rank = 5),
-             'm', (SELECT count(*) FROM per_channel pc WHERE pc.metric = pm.metric),
-             'excluded', coalesce((
-               SELECT jsonb_agg(jsonb_build_object(
-                        'channel_id', pr.channel_id,
-                        'state', (ARRAY['not_applicable', 'not_configured', 'pending',
-                                        'not_observed', 'observed'])[pr.rank],
-                        'reasons', to_jsonb(pr.reasons))
-                        ORDER BY pr.channel_id)
-                 FROM per_channel_reasons pr
-                WHERE pr.metric = pm.metric AND pr.rank <> 5), '[]'::jsonb)) AS coverage
-      FROM per_metric pm
+  -- Every reason once per (metric, channel, rank), with where it first shows.
+  reason_at AS (
+    SELECT p.metric, p.channel_id, p.rank, u.reason,
+           min(u.pos) AS pos, min(p.bucket_start) AS first_at
+      FROM pool p
+     CROSS JOIN LATERAL unnest(p.reasons) WITH ORDINALITY u(reason, pos)
+     GROUP BY p.metric, p.channel_id, p.rank, u.reason
+  ),
+  channel_reasons AS (
+    SELECT pc.metric, pc.channel_id, pc.rank,
+           coalesce(array_agg(r.reason ORDER BY r.pos, r.first_at, r.reason)
+                      FILTER (WHERE r.reason IS NOT NULL), ARRAY[]::text[]) AS reasons
+      FROM per_channel pc
+      LEFT JOIN reason_at r
+        ON r.metric = pc.metric AND r.channel_id = pc.channel_id AND r.rank = pc.rank
+     GROUP BY pc.metric, pc.channel_id, pc.rank
+  ),
+  per_metric AS (
+    SELECT pc.org_id, pc.metric,
+           max(pc.rank) FILTER (WHERE pc.rank = 5) AS observed,
+           min(pc.rank) AS lowest,
+           sum(pc.value) AS value,
+           bool_or(pc.provisional) AS provisional,
+           count(*) FILTER (WHERE pc.rank = 5) AS n,
+           count(*) AS m
+      FROM per_channel pc
+     GROUP BY pc.org_id, pc.metric
+  ),
+  metric_rank AS (
+    SELECT pm.*, coalesce(pm.observed, pm.lowest) AS rank FROM per_metric pm
+  ),
+  -- The metric's reasons: those of the pool's cells in the metric's state.
+  metric_reasons AS (
+    SELECT mr.metric,
+           coalesce(array_agg(q.reason ORDER BY q.pos, q.first_at, q.reason)
+                      FILTER (WHERE q.reason IS NOT NULL), ARRAY[]::text[]) AS reasons
+      FROM metric_rank mr
+      LEFT JOIN (SELECT r.metric, r.rank, r.reason, min(r.pos) AS pos, min(r.first_at) AS first_at
+                   FROM reason_at r
+                  GROUP BY r.metric, r.rank, r.reason) q
+        ON q.metric = mr.metric AND q.rank = mr.rank
+     GROUP BY mr.metric
+  ),
+  metric_excluded AS (
+    SELECT cr.metric,
+           jsonb_agg(jsonb_build_object(
+             'channel_id', cr.channel_id,
+             'state', (ARRAY['not_applicable', 'not_configured', 'pending',
+                             'not_observed', 'observed'])[cr.rank],
+             'reasons', to_jsonb(cr.reasons))
+             ORDER BY cr.channel_id) AS excluded
+      FROM channel_reasons cr
+     WHERE cr.rank <> 5
+     GROUP BY cr.metric
   )
-  SELECT r.org_id, r.metric, r.state, r.reasons, r.value, r.provisional, r.coverage
-    FROM rolled r
+  SELECT mr.org_id, mr.metric,
+         (ARRAY['not_applicable', 'not_configured', 'pending', 'not_observed', 'observed'])[mr.rank],
+         rs.reasons,
+         CASE WHEN mr.rank = 5 THEN mr.value END,
+         CASE WHEN mr.rank = 5 THEN mr.provisional ELSE false END,
+         jsonb_build_object('n', mr.n, 'm', mr.m,
+                            'excluded', coalesce(me.excluded, '[]'::jsonb))
+    FROM metric_rank mr
+    JOIN metric_reasons rs ON rs.metric = mr.metric
+    LEFT JOIN metric_excluded me ON me.metric = mr.metric
   UNION ALL
   -- R7: nothing selected. The rollup's own answer, one row per metric.
   SELECT DISTINCT n.org_id, n.metric, n.state, n.reasons, n.value, n.provisional, n.coverage
@@ -133,9 +161,9 @@ END;
 
 COMMENT ON FUNCTION bob.bob_cell_row_total(UUID, UUID[], TIMESTAMPTZ, TIMESTAMPTZ) IS
   'Slice 3 spec §6 over actor types: the total of a matrix row, read from '
-  'bob_cell_state. not_applicable actors are left out unless all are; observed '
-  'if any cell is, otherwise the first state in §2''s order; coverage "n of m '
-  'channels". Invoker, under RLS.';
+  'bob_cell_state. Per channel, not_applicable and declared-absent actors are '
+  'left out while another actor has a cell; observed if any cell is, otherwise '
+  'the first state in §2''s order; coverage "n of m channels". Invoker, under RLS.';
 
 -- Postgres hands EXECUTE on a new function to PUBLIC. Taken back, then given,
 -- as bob_cell_rollup's.

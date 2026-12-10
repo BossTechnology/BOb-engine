@@ -963,6 +963,21 @@ describe('M-4 · Available refuses an organization that is not the caller\'s', (
     assert.equal(code, '22023')
   })
 
+  test('a foreign organization is refused with an empty or NULL selection too', async () => {
+    assert.equal((await refused(TENANT_A, TENANT_B, []))?.code, '22023')
+    assert.equal((await refused(TENANT_A, TENANT_B, null))?.code, '22023')
+  })
+
+  test('authenticated under its own claim still answers', async () => {
+    const rows = await inTx(async () => {
+      await db.query('SELECT set_config($1, $2, true)',
+        ['request.jwt.claims', JSON.stringify({ org_id: TENANT_A, role: 'authenticated' })])
+      await db.query('SET LOCAL ROLE authenticated')
+      return (await db.query(AVAIL, [TENANT_A, A_CHANNELS])).rows
+    })
+    assert.equal(rows.length, 3)
+  })
+
   test('its own organization still answers, empty selection included', async () => {
     assert.equal((await asApp(TENANT_A, AVAIL, [TENANT_A, A_CHANNELS])).length, 3)
     assert.equal((await asApp(TENANT_B, AVAIL, [TENANT_B, B_CHANNELS])).length, 3)
@@ -974,9 +989,13 @@ describe('M-4 · Available refuses an organization that is not the caller\'s', (
 // bob_cell_rollup is per (metric, actor_type), so bob-web painted each matrix
 // row's total with a rule of its own (Bob-New ESTADO, P-3). bob_cell_row_total
 // is that rule in the database, read from bob_cell_state: §6 over channels,
-// time and actor types, in §2's order. A not_applicable actor is left out of a
-// row unless every actor of it is not_applicable: an actor that cannot produce
-// a metric by definition does not make the row inapplicable.
+// time and actor types, in §2's order. In each channel, the cells of actors
+// that cannot produce the metric (not_applicable) or are declared absent
+// (observed 0, actor_not_present) are left out while any other actor has a
+// cell there: neither makes the row inapplicable, and an absent actor's zero
+// must not paint the row observed while the actor that works there is pending
+// or not configured (absent is not zero, §2; review of #103).
+const EVENING = { from: '2026-11-18T16:00:00Z', to: '2026-11-18T17:00:00Z' }
 const RANK = { not_applicable: 1, not_configured: 2, pending: 3, not_observed: 4, observed: 5 }
 const STATE_AT = Object.fromEntries(Object.entries(RANK).map(([s, r]) => [r, s]))
 
@@ -990,12 +1009,27 @@ async function rowTotal(orgId, channels, frame) {
 function rowOracle(list) {
   const out = {}
   const byMetric = Map.groupBy(list, (c) => c.metric)
-  const reasonsAt = (cs, rank) =>
-    [...new Set(cs.filter((c) => RANK[c.state] === rank).flatMap((c) => c.reasons))].sort()
+  // Ordered as the rollup orders them: first position in a cell's list, then
+  // first bucket, then name.
+  const reasonsAt = (cs, rank) => {
+    const seen = new Map()
+    for (const c of cs.filter((x) => RANK[x.state] === rank)) {
+      c.reasons.forEach((r, i) => {
+        const k = seen.get(r) ?? { pos: Infinity, at: Infinity }
+        seen.set(r, { pos: Math.min(k.pos, i + 1), at: Math.min(k.at, Date.parse(c.bucket_start)) })
+      })
+    }
+    return [...seen].sort(([ra, a], [rb, b]) => a.pos - b.pos || a.at - b.at || (ra < rb ? -1 : ra > rb ? 1 : 0))
+      .map(([r]) => r)
+  }
   const standing = (cs) => (cs.some((c) => c.state === 'observed') ? 5 : Math.min(...cs.map((c) => RANK[c.state])))
+  const tier = (c) => (c.state === 'not_applicable' ? 3
+    : c.state === 'observed' && c.reasons.includes('actor_not_present') ? 2 : 1)
   for (const [metric, all] of byMetric) {
-    const counted = all.filter((c) => c.state !== 'not_applicable')
-    const pool = counted.length ? counted : all
+    const pool = [...Map.groupBy(all, (c) => c.channel_id).values()].flatMap((cs) => {
+      const best = Math.min(...cs.map(tier))
+      return cs.filter((c) => tier(c) === best)
+    })
     const rank = standing(pool)
     const observed = pool.filter((c) => c.state === 'observed')
     const chans = Map.groupBy(pool, (c) => c.channel_id)
@@ -1016,9 +1050,8 @@ function rowOracle(list) {
 }
 
 const shape = (r) => ({
-  state: r.state, reasons: [...r.reasons].sort(), value: r.value, provisional: r.provisional,
-  n: r.coverage.n, m: r.coverage.m,
-  excluded: r.coverage.excluded.map((e) => ({ ...e, reasons: [...e.reasons].sort() })),
+  state: r.state, reasons: r.reasons, value: r.value, provisional: r.provisional,
+  n: r.coverage.n, m: r.coverage.m, excluded: r.coverage.excluded,
 })
 
 describe('the row total · bob_cell_row_total, over actor types', () => {
@@ -1048,6 +1081,7 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
     const cases = [
       [A_CHANNELS, AFTERNOON], [A_CHANNELS, H3], [[VOICE], DAY], [[WEBSITE], DAY],
       [[WHATSAPP], H3], [[CHAT, APP], AFTERNOON], [[WHATSAPP, VOICE, WEBSITE], AFTERNOON],
+      [[WHATSAPP, VOICE, CHAT], DAY], [[WEBSITE], EVENING],
     ]
     const seen = new Set()
     for (const [chans, frame] of cases) {
@@ -1062,7 +1096,9 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
         seen.add(r.state)
       }
     }
-    for (const s of ['not_configured', 'pending', 'observed']) assert.ok(seen.has(s), `never reached ${s}`)
+    for (const s of ['not_configured', 'pending', 'not_observed', 'observed']) {
+      assert.ok(seen.has(s), `never reached ${s}`)
+    }
   })
 
   test('it agrees with the per-actor rollup', async () => {
@@ -1071,6 +1107,9 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
     let withInapplicable = 0
     for (const t of totals) {
       const rows = actors.get(t.metric)
+      // A declared-absent actor is judged per channel, which the per-actor
+      // rollup cannot see; those rows are the oracle's and the hand case's.
+      if (rows.some((r) => r.reasons.includes('actor_not_present'))) continue
       const counted = rows.filter((r) => r.state !== 'not_applicable')
       const pool = counted.length ? counted : rows
       const obs = pool.filter((r) => r.state === 'observed')
@@ -1083,6 +1122,16 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
       }
     }
     assert.ok(withInapplicable > 0, 'no row had an inapplicable actor beside applicable ones')
+  })
+
+  // Written by hand, not from the oracle (review of #103). The website in
+  // 16:00–17:00: human declared absent (observed 0, actor_not_present), asa
+  // pending (lag_not_declared), arep with no mix (not_configured), user not
+  // applicable. The absent zero must not paint the row observed.
+  test('a declared-absent actor does not paint the row observed over one that is not configured', async () => {
+    const r = one(await rowTotal(TENANT_A, [WEBSITE], EVENING), { metric: 'resolved' })
+    assert.deepEqual([r.state, r.reasons, r.value, r.provisional], ['not_configured', ['mix_not_declared'], null, false])
+    assert.deepEqual(r.coverage, { n: 0, m: 1, excluded: [{ channel_id: WEBSITE, state: 'not_configured', reasons: ['mix_not_declared'] }] })
   })
 
   test('R7 · an empty selection: not_applicable, no_channels_selected, one row per metric', async () => {
