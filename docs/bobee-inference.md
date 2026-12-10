@@ -59,12 +59,12 @@ SQL y el drone nunca toca Postgres.
 
 | | Pregunta | Recomendada | Alternativa |
 |---|---|---|---|
-| BQ-1 | ¿Dónde vive el código del servicio? | **En BOb-engine, en `inferencia/`**, al lado de `feeder/`. Tiene un rol de la base, sus pruebas necesitan la cadena de migraciones y la del §8.1 vive con la migración que da LOGIN. Bob-New solo tiene la pantalla y la ruta (§9) | En Bob-New, junto a `bob-web`. Pero `bob-web` corre como `bob_app`, y un solo contenedor terminaría con dos credenciales |
+| BQ-1 | ¿Dónde vive el código del servicio? | **En BOb-engine, en `inferencia/`**, al lado de `feeder/`. Tiene un rol de la base, sus pruebas necesitan la cadena de migraciones y la del §8.1 vive con la migración de §6. Bob-New solo tiene la pantalla y la ruta (§9) | En Bob-New, junto a `bob-web`. Pero `bob-web` corre como `bob_app`, y un solo contenedor terminaría con dos credenciales |
 | BQ-2 | ¿La base se defiende sola del salto de tenant, o confía en que el servicio fija bien el claim? | **Se defiende sola (§6):** una función `bob.ai_org()` que lee solo el claim plural, rechaza la sesión si el singular trae algo y exige un sello de la transacción en curso. Las vistas `v_ai_*` leen el tenant de ella y no de `auth.jwt()`. Así BI-1 puede fallar hoy y pasar después | Solo la disciplina del servicio y su prueba de integración (BS-1). Pero entonces la prueba de base de la ADR 0003 no tiene nada en la base que la haga pasar |
 | BQ-3 | ¿Con qué catálogo arranca? | **Las cuatro consultas de §4.2**, todas sobre `v_ai_cell_state`, que es la única vista que existe. Crecer quiere decir una vista `v_ai_*` nueva (migración) más una entrada en el catálogo | Esperar a tener más vistas `v_ai_*` antes de construir el servicio |
 | BQ-4 | ¿Cómo sabe el servicio quién pregunta? | **`bob-web` le reenvía el JWT del usuario y el servicio lo valida contra GoTrue de la caja**, por la red interna. El tenant sale del token validado y nunca del cuerpo del request | Un secreto compartido entre `bob-web` y el servicio, con el `org_id` en el cuerpo. Es un secreto más, y con él `bob-web` podría preguntar por cualquier tenant |
-| BQ-5 | ¿En qué redes va? | **En `bzzz-vecina-bob`** (para `supabase-db` y GoTrue, como `bob-web` y `bob-feeder`) y **en una red de salida que solo llega al drone**. Nunca en `bzzz-app`, `bzzz-data` ni `bzzz-edge`, y sin etiquetas de Traefik | Detrás del gate de la caja (Traefik). No hace falta: solo `bob-web` lo llama |
-| BQ-6 | ¿Cómo es el interruptor de BObee? | **Uno por organización, en la configuración del servicio en `/opt/bob`**, apagado por defecto, igual que `sentimiento` vive en el relay (D55-a). Para encenderlo hacen falta: la cuenta de Claude del cliente, su aceptación escrita, un banco vigente para el modelo (§7.2), el riesgo legal cerrado (Henry) y la migración de §6 aplicada | Un interruptor guardado en `bob`. Haría que `bob_app` pudiera encenderlo, y la ADR 0002 deja los interruptores fuera de `bob` |
+| BQ-5 | ¿En qué redes va? | **En `bzzz-vecina-bob`** (para `supabase-db` y GoTrue, como `bob-web` y `bob-feeder`) y **en una red de salida limitada al drone por el cortafuegos del host** (una red Docker no filtra por destino). Es una enmienda a P5 §5.2, que no ubicaba el servicio. Nunca en `bzzz-app`, `bzzz-data` ni `bzzz-edge`, y sin etiquetas de Traefik | Detrás del gate de la caja (Traefik). No hace falta: solo `bob-web` lo llama |
+| BQ-6 | ¿Cómo es el interruptor de BObee? | **Uno por organización, en la configuración del servicio en `/opt/bob`**, apagado por defecto, igual que `sentimiento` vive en el relay (D55-a). Para encenderlo hacen falta: la cuenta de Claude del cliente, su aceptación escrita, un banco vigente para el modelo (§7.2), el riesgo legal cerrado (Henry) y el paso de LOGIN de §6.3 corrido | Un interruptor guardado en `bob`. Haría que `bob_app` pudiera encenderlo, y la ADR 0002 deja los interruptores fuera de `bob` |
 | BQ-7 | ¿Cuántas conexiones admite `bob_ai_ro`? | **CONNECTION LIMIT 4**, con un pool de ese tamaño. BObee es interactivo y de poco volumen; el límite acota lo que puede hacer una credencial robada | Sin límite. No hay razón para eso |
 | BQ-8 | ¿Qué pasa si Presidio no responde? | **El servicio contesta «no disponible» y no envía nada.** Una pregunta sin redactar no sale nunca | Enviarla sin redactar, con un aviso. Rompe la ADR 0003 |
 
@@ -190,6 +190,9 @@ COMMIT;
 
 - `$1` es el `org_id` del JWT validado (BQ-4), nunca un valor que viene del
   cuerpo del request ni del modelo.
+- **Lee de vuelta antes de consultar.** Antes de la consulta del catálogo, el
+  servicio lee `current_setting('request.jwt.claims')` y aborta si no trae el
+  `org_id` del token y el sello de esta transacción (BS-1).
 - **Una transacción, un tenant.** No se reutiliza una transacción entre
   requests. Si algo falla se hace `ROLLBACK` y, además, la conexión se descarta
   del pool en vez de devolverse.

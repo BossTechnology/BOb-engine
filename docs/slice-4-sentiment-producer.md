@@ -68,6 +68,7 @@ Postgres.
 | SQ-6 | ¿Con qué cifras pasa el banco? | **Las de §7:** 80 % de acierto en los turnos no abstenidos, abstención entre 5 % y 25 %, el 100 % de las inyecciones con forma cerrada y el banco vence a los 90 días | Las que proponga Federico. El umbral importa menos que el hecho de que exista y se registre |
 | SQ-7 | ¿Dónde queda escrito quién encendió una fuente? | **En un registro solo de añadir en `/opt/bob`**, con la fuente, el supervisor nombrado, la referencia a la aceptación escrita del cliente, quién la encendió y cuándo. Nada de eso va en `bob` | En una tabla de `bob`. La ADR 0002 deja el interruptor fuera de `bob` |
 | SQ-8 | ¿Cada cuánto empuja y jala el relay? | **Cada minuto, por lotes de hasta 100 turnos.** El retraso de la etiqueta se declara para que la celda quede `pending` y no `not_observed` mientras llega (§6.2) | En tiempo real. No hace falta: la etiqueta es asíncrona por diseño (D55) |
+| SQ-10 | ¿`bob-feeder` puede tener salida a internet? | **Sí, solo hacia su drone, limitada por el cortafuegos del host** (una red Docker no filtra por destino). Es una enmienda a D77 / P5 §5.2, que hoy dejan al feeder sin salida, y la credencial que escribe en todos los tenants convive con un cliente hacia fuera. F-84 | El relay en un contenedor propio con su salida (vuelve F-81), o un proxy de salida en la caja que solo conoce la dirección del drone |
 | SQ-9 | ¿Se construye antes de que haya un supervisor nombrado? | **Sí, apagado.** La ADR 0002 dice «se construye ya, con el interruptor apagado», y el principio de esta tanda es construir todo apagado. Lo que espera al supervisor es encender, no construir | Esperar a que Diana nombre a alguien (D55-c como estaba en la spec del Slice 4) |
 
 ---
@@ -121,8 +122,9 @@ del relay no detiene al alimentador, y al revés tampoco.
 - **Registros:** cuántos turnos se enviaron, se etiquetaron, se abstuvieron o
   fallaron, por fuente y por lote. **Nunca** el texto, ni antes ni después de
   redactar.
-- **Red:** la de `bob-feeder` (D77) más una salida que solo llega al drone.
-  Ningún puerto abierto y ninguna etiqueta de Traefik.
+- **Red:** la de `bob-feeder` (D77) más una salida que solo llega al drone,
+  limitada por el cortafuegos del host (SQ-10, F-84). Ningún puerto abierto y
+  ninguna etiqueta de Traefik.
 
 ---
 
@@ -165,7 +167,7 @@ relay lo registra como un aviso y no envía.
 | Cómo se apagó | La capacidad | La celda ORGA | Los turnos |
 |---|---|---|---|
 | A mano (se retira la aceptación o el supervisor) | `bob_app` quita `orga_conversation` | `not_configured`, motivo `sentiment_switch_off` (D55-a; prueba 22) | No se cuentan: no hay celda |
-| Solo (banco viejo, versión distinta, el drone o el proveedor no responden) | Sigue declarada | `observed`, con los turnos en `classifier_down` (D55-b; prueba 23) | Cuentan, y la identidad cierra |
+| Solo (banco viejo, versión distinta, el drone o el proveedor no responden) | Sigue declarada | `observed`, con los turnos en `classifier_down` (D55-b; prueba 23) | Cuentan, y la identidad cierra. Mientras dura el apagado el relay no pide texto ni envía nada, pero escribe en `bob.orga_labels` una fila `classifier_down` por cada turno del cliente, con las referencias de los eventos que ya lee el alimentador. Sin eso, esos turnos caerían en `label_missing` |
 
 - **Apagado solo es ruidoso:** una alerta del Slice 5 sobre `classifier_down`,
   sin métrica nueva (D55-b). La dirección que recibe los avisos del proveedor no
@@ -209,7 +211,7 @@ enmienda al contrato:
 | `turn_ref` | La referencia del turno en BzzzBX, la misma que ya usan los eventos. No es texto del cliente |
 | `bucket_start` | El bucket del turno |
 | `outcome` | `s0`–`s4`, `abstained` o `classifier_down`. Un CHECK cierra la lista |
-| `model_version`, `bench_version` | Con qué modelo y con qué banco salió |
+| `model_version`, `bench_version` | Con qué modelo y con qué banco salió. La versión la dice el proveedor: el relay la valida antes de escribir y un CHECK la acota (`^[a-z0-9._-]{1,64}$`) |
 | `labelled_at` | Cuándo llegó |
 
 - **Sin texto.** Ninguna columna guarda texto del cliente ni del proveedor. Un
@@ -224,9 +226,11 @@ enmienda al contrato:
 
 - El alimentador, al sellar un bucket ORGA, cuenta las filas de
   `bob.orga_labels` y escribe `proj_sentiment` (los cinco estados) y, en
-  `proj_metric_counts`, `abstained` y `classifier_down`. `label_missing` es la
-  diferencia con `customer_turns`. Con esto la identidad del Slice 4 §5 cierra
-  por construcción, y la prueba 10 del Slice 4 sigue siendo la que lo comprueba.
+  `proj_metric_counts`, `abstained` y `classifier_down`. `customer_turns` sale
+  de los eventos, sin mirar `bob.orga_labels`, y `label_missing` es la
+  diferencia. Si la diferencia sale negativa (más etiquetas que turnos), no se
+  ajusta: el bucket sale con `accounting_gap`. Así la identidad no cierra por
+  construcción y la prueba 10 del Slice 4 sigue pudiendo fallar.
 - **Asíncrona, con los tres casos de D55:** una etiqueta que llega antes del
   sello es una lectura; una que llega después es un evento tardío y una
   reconstrucción (C3); una que no llega nunca es `label_missing` (C2).
@@ -314,7 +318,11 @@ un drone y un `bzzz-vecinos` de prueba).
   drone de prueba.
 - **SP-10 · `bob` no guarda texto.** Un guard descubre toda columna de texto de
   `bob.orga_labels` (y de cualquier tabla que escriba el relay) y falla si no
-  tiene un CHECK de lista cerrada o no es una referencia declarada.
+  tiene un CHECK de lista cerrada, un CHECK de forma acotada (las versiones) o
+  no es una referencia declarada.
+- **SP-15 · Más etiquetas que turnos es `accounting_gap`.** Un sabotaje que
+  escribe una etiqueta de más en un bucket sellado da `accounting_gap` y un
+  `label_missing` que no es negativo.
 - **SP-11 · La vista de las llaves.** `bob_feeder` lee
   `v_feeder_orga_channels` con filas de los dos tenants y no puede leer
   `channel_capabilities` (el patrón de F-21).
@@ -322,7 +330,9 @@ un drone y un `bzzz-vecinos` de prueba).
 **Banco**
 - **SP-12 · Versión distinta, apagado solo.** Si el drone dice una versión de
   modelo distinta a la del banco, ese lote se escribe como `classifier_down` y
-  la fuente queda apagada hasta correr el banco otra vez.
+  la fuente queda apagada hasta correr el banco otra vez. Los turnos que llegan
+  mientras está apagada también se escriben como `classifier_down`, sin pedir
+  su texto.
 - **SP-13 · Banco vencido, apagado solo.** Con la fecha del banco a 91 días,
   lo mismo.
 
@@ -362,7 +372,7 @@ un drone y un `bzzz-vecinos` de prueba).
 
 ## 11 · Hallazgos
 
-Numerados desde F-81 para no chocar con las specs abiertas el 9 dic (el más
+Numerados desde F-81 (F-84 se añadió tras la revisión del PR #102) para no chocar con las specs abiertas el 9 dic (el más
 alto en las ramas es F-72; F-80 es de `docs/bobee-inference.md`). Están en
 `contract-amendments.md`.
 
@@ -379,6 +389,10 @@ alto en las ramas es F-72; F-80 es de `docs/bobee-inference.md`). Están en
   `bzzz-vecinos`. Las etiquetas vienen del drone y no están ahí. La propuesta es
   un libro de etiquetas sin texto en `bob` (SQ-3), que es una enmienda al
   contrato.
+
+- **F-84 · `bob-feeder` gana una salida a internet.** D77 y P5 §5.2 lo dejan
+  sin salida; el relay dentro de él (F-81) necesita llegar al drone. Hay que
+  enmendar D77 y limitar el destino en el cortafuegos del host (SQ-10).
 
 ## 12 · Abierto, fuera de esta spec
 

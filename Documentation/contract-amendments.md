@@ -5659,7 +5659,7 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
 
-## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-81 a F-83 van a Federico]**
+## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-81 a F-84 van a Federico]**
 
 Dos specs nuevas, solo documentos, sobre las ADR 0002 y 0003 (PR #100):
 `docs/bobee-inference.md` y `docs/slice-4-sentiment-producer.md`. No se
@@ -5684,6 +5684,17 @@ abiertas el 9 dic (el más alto en las ramas es F-72).
   etiquetas sin texto, del que se reconstruye `proj_sentiment`. Es una enmienda
   al contrato (§6.2 y la regla de reconstrucción).
   `docs/slice-4-sentiment-producer.md` §6.
+- **F-84 · `bob-feeder` gana una salida a internet** hacia su drone, contra
+  D77 y P5 §5.2. Propuesta: limitada por el cortafuegos del host. Lo mismo
+  aplica al servicio de inferencia, que P5 no ubicaba.
+  `docs/slice-4-sentiment-producer.md` SQ-10.
+- **Revisión del PR #102 (9 dic), aplicada en el mismo PR.** El LOGIN de
+  `bob_ai_ro` sale de la migración a un paso de aprovisionamiento: `bob_migrador`
+  es `NOCREATEROLE` y la cadena se aplica entera (desvío de la letra de la ADR
+  0003, no de su intención). El helper de R6 tiene que fijar el sello. BS-1 se
+  ve fallar por la lectura de vuelta del servicio. El apagado automático escribe
+  `classifier_down` sin pedir texto. `label_missing` negativo es
+  `accounting_gap`. Las versiones del modelo se acotan con un CHECK.
 - **Corrección de texto, sin número.** `docs/slice-4-sentiment.md` §9 D55-a dice
   que el alimentador declara el apagado quitando `orga_conversation`. La ADR
   0002 lo corrige: la capacidad la escribe `bob_app`. La spec del productor
