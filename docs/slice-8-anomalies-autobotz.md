@@ -1,7 +1,8 @@
 # BOb v1 · Slice 8 · Named anomalies and AutoBotz phase 1 — spec
 
-**Status: PROPOSAL (2026-12-09). Nothing here is decided until Henry grills it
-(§14) and signs it.** It applies ADR 0004 (accepted 7 Dec, PR #100), which
+**Status: SPEC, decided by Henry on 2026-12-09: A1 to A12 (§14), each with the
+recommended option, after the independent review of PR #104 rated it APTO.
+Built test first (§9), after #100 and #101 are merged.** It applies ADR 0004 (accepted 7 Dec, PR #100), which
 decided *what*: named anomaly rules live in BOb and alert through the
 `bob_evaluate` cycle; Flink's detections enter `proj_detections` when Federico
 emits them and block nothing; Slice 8 phase 1 executes from the outbox only
@@ -46,9 +47,8 @@ relies on them. Built test first (§9), as Slice 5 was.
   `20261121190000_outbox_drain_not_for_service_role.sql`; BR-3 / D-10
   (`autobotz.mutative`, no default); D-31 (limits at write time).
 
-The open questions are cited as **A1 to A11** (§14). Each carries a
-recommendation, and the body of this spec is written as if Henry took it. If he
-takes another option, the section that cites it changes.
+The questions are cited as **A1 to A12** (§14). Henry took the recommended
+option on each, and the body is written to it.
 
 ---
 
@@ -557,6 +557,14 @@ After `20261209100000_evaluador_role.sql` (PR #101). **Merge order: #100
 | `20261210100400_slice8_detections_read.sql` | §6: `bob_detections` |
 | `20261210100500_slice8_outbox_non_mutative.sql` | §7: `outbound_queue.mutative` (DEFAULT true, then dropped), the `autobotz.mutative` grant, admission, transition, drain |
 
+**On a box, `20261210100500` needs the owner first.** The grants it revokes
+(EXECUTE on `bob_autobotz_record_verification`, UPDATE on `autobotz.mutative`)
+come from `20261121100100`, in the signed install chain, and were made by the
+chain's owner. `bob_migrador` cannot revoke another grantor's grant: the
+REVOKE only warns, and the migration's own checks then abort it, closed (as
+M-6 and F-70 found in #103). So the owner makes those REVOKEs, at the next
+signature of the chain or in Bzzz's provisioning, before the resto is pushed.
+
 All go in `bob` (F-51) and through `resto`, pushed by `bob_migrador`. The
 install chain's fingerprint changes, and a box installs them only after Henry
 signs the new one, as with Slice 5.
@@ -579,11 +587,11 @@ signs the new one, as with Slice 5.
   their own spec).
 - The screens in bob-web.
 
-## 14 · Questions for Henry
+## 14 · Decided (Henry, 9 Dec)
 
-Each with the recommended option first. The body assumes it.
+Each question with the option Henry took, and the one he set aside.
 
-| | Question | Recommended | Alternative |
+| | Question | Decided | Set aside |
 |---|---|---|---|
 | A1 | Extend `bob.anomaly_rules` or create a new table? | Extend in place, legacy columns unread, `enabled` false by default | New `bob.anomaly_rules_v2`; cleaner, but a second FK on `response_rules` and two tables named alike |
 | A2 | Which statistic? | Median and MAD (`robust_z`): a past outage does not poison the baseline | Mean and standard deviation; familiar, but needs a rule to exclude past anomalies |

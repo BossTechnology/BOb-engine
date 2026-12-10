@@ -1,1 +1,1 @@
-- docs(slice-8): spec PROPUESTA del detector de anomalías con nombre y de la fase 1 de AutoBotz (solo acciones no mutativas salen del outbox), con hallazgos F-73 y F-74 y doce preguntas para Henry.
+- docs(slice-8): spec del detector de anomalías con nombre y de la fase 1 de AutoBotz (solo acciones no mutativas salen del outbox), con hallazgos F-73 y F-74 y las doce decisiones de Henry del 9 dic.

@@ -5659,7 +5659,7 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
 
-## Slice 8 fase 1: anomalías con nombre y AutoBotz no mutativo (9 dic) **[PROPUESTA · la firma Henry en el grill]**
+## Slice 8 fase 1: anomalías con nombre y AutoBotz no mutativo (9 dic) **[DECIDIDA · Henry, 9 dic: A1–A12 con la opción recomendada]**
 
 Spec en `docs/slice-8-anomalies-autobotz.md`, sobre la ADR 0004. Solo documento:
 ninguna migración ni test todavía. Dos hallazgos (F-64 a F-72 ya están en `main`; F-80 en adelante los usa #102, que deja F-73 a F-79 para las specs del 9 dic):
