@@ -5658,3 +5658,49 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 **En la caja, después del deploy.** Declarar el canal `ycloud-atencion-febor`
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
+
+## Decisiones de los módulos de IA: D55, BObee, anomalías, temas, verdad de referencia (7 dic) **[las de contrato, PROPUESTA · la firma Federico]**
+
+**Por qué.** Henry firmó el 7 dic las decisiones que bloqueaban sentimiento,
+temas, BObee, anomalías y coherencia. Lo de arquitectura está en las ADR 0002 a
+0007. Esta entrada lista solo lo que toca el contrato. Nada de esto está
+construido.
+
+**Lo que firma Henry y no cambia el contrato:**
+- D55 (ADR 0002): el drone es un VPS por cliente; toda conexión sale de la caja y
+  el drone nunca toca Postgres; Claude con la cuenta del cliente; solo chat
+  redactado, por fuente, con aceptación escrita; la voz nunca sale. Slice 4 §9,
+  D55-a, b, d y e, tal como los recomienda la spec: sin columna ni tabla nueva;
+  el motivo `sentiment_switch_off` y el apagado automático contado como
+  `classifier_down`.
+- BObee (ADR 0003): `bob_ai_ro` pasa a LOGIN solo en el PR del servicio, con las
+  tres condiciones de P5 §3.3 probadas por un test de base y uno de integración.
+- Anomalías (ADR 0004): `bob_evaluate` lo llama un timer en `/opt/bob`, no
+  `pg_cron`, con un rol de un solo uso que es el único con EXECUTE sobre
+  `bob_evaluate` y las podas; el guard de Slice 5 §9 se amplía para admitirlo. Slice 8 ejecuta solo `mutative = false`.
+
+**Cambios de contrato que se proponen a Federico (Slice 4b, ADR 0005):**
+- **§6 gana dos proyecciones de temas, no tres** (sin `proj_terms`; `topics` es
+  configuración, no proyección). El encabezado ya no lleva número y los guards
+  ya comparan nombres, así que basta con nombrarlas en §6. Con
+  `proj_queue_snapshot` (1 dic, propuesta) serían once; sin ella, diez.
+- **`metric_id` nuevo, `topics_analyzed`**, en `proj_metric_counts`: el «analicé
+  N» del drone por canal y bucket. Es un cambio de CHECK. Sin ese conteo, un
+  bucket sin temas es `pending` o `not_observed`, nunca cero.
+- **Tres capacidades nuevas** en §9.1: `topics_conversation`, `topics_turn` y
+  `terms`. La CHECK de `channel_capabilities` crece. `terms` queda reservada:
+  sin `proj_terms` en v1, ningún canal la declara.
+- **Texto en `bob`:** solo `topics.label` y `topic_rejections.label_norm`, solo
+  redactado, con un filtro de forma en la base que rechaza `@` y secuencias de
+  siete o más dígitos. «Las proyecciones guardan conteos, nunca texto» sigue en
+  pie: `proj_terms` no entra en v1.
+- **`text_rules`:** `temas` pasa a `topic_id`, y `words` se retira.
+
+**Verdad de referencia (ADR 0006).** `hallucinations` se mide contra notas de
+conocimiento firmadas por una persona del cliente (D-29). Sin notas firmadas
+sigue `not_configured`. Coherencia es un conteo de contradicciones dentro de una
+conversación, lo que redefine la capacidad `coherence` de §9.1 («el texto propio
+del negocio»); se propone a Federico. Necesita su propia spec antes de cualquier cambio de contrato.
+
+**Abierto, con dueño Henry:** el riesgo legal de enviar texto de clientes a un
+proveedor extranjero, antes de encender cualquier fuente.

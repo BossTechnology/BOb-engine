@@ -1,0 +1,1 @@
+- docs(adr): ADR 0002 a 0007 con las decisiones de los módulos de IA (D55, BObee, anomalías, temas, verdad de referencia, proceso) y su entrada en `contract-amendments.md`.

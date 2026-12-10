@@ -334,7 +334,9 @@ sentiment rows written by hand, with fictitious data only.
 
 ---
 
-## 9 · Open: D55
+## 9 · D55 (signed, `docs/adr/0002-drone-de-ia-d55.md`)
+
+> Henry signed D55 with D55-a, b, d and e as recommended below, plus two adjustments: every connection leaves the box (the drone never touches Postgres), and the model is named by family with a bench rule, not by version. D55-c: built now with the switch off; a source is switched on only for a named supervisor. What follows is the original text.
 
 **D55 is the decision that replaces D51 for chat** («The AI drone · a per-customer
 VPS for all AI work», Relevo task 14). Federico ruled its shape on 13 to
