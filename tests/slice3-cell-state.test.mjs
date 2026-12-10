@@ -922,3 +922,306 @@ describe('§3 · exactly one state per cell, in order', () => {
     }
   })
 })
+
+// ── M-4 · Available refuses an organization the caller cannot see ───────────
+// Follow-up of the review of PR #40. bob_available_state answered a foreign
+// org the way it answers an unconfigured one of its own (mix_not_declared,
+// observed zeros): it leaked nothing measured, but it never said "not yours".
+// It now refuses, as bob_evaluate refuses NULL and an unknown org, with one
+// SQLSTATE and one message for both, so the refusal says nothing about whether
+// the other org exists. Visibility is RLS on bob.organizations, under the claim.
+describe('M-4 · Available refuses an organization that is not the caller\'s', () => {
+  const AVAIL = 'SELECT * FROM bob.bob_available_state($1, $2::uuid[])'
+  const UNKNOWN = 'cccccccc-0000-4000-8000-0000000000ff'
+  const refused = (claim, org, chans) =>
+    asApp(claim, AVAIL, [org, chans]).then(() => null, (e) => ({ code: e.code, message: e.message }))
+
+  test('bob_app under A\'s claim asking for B is refused, 22023', async () => {
+    const r = await refused(TENANT_A, TENANT_B, B_CHANNELS)
+    assert.equal(r?.code, '22023', `answered instead of refusing: ${JSON.stringify(r)}`)
+  })
+
+  test('a NULL organization and an unknown one are refused, 22023', async () => {
+    assert.equal((await refused(TENANT_A, null, A_CHANNELS))?.code, '22023')
+    assert.equal((await refused(TENANT_A, UNKNOWN, A_CHANNELS))?.code, '22023')
+  })
+
+  test('a foreign organization and an unknown one get the same message', async () => {
+    const foreign = await refused(TENANT_A, TENANT_B, B_CHANNELS)
+    const unknown = await refused(TENANT_A, UNKNOWN, B_CHANNELS)
+    assert.ok(foreign && unknown)
+    assert.equal(foreign.message.replace(TENANT_B, '<org>'), unknown.message.replace(UNKNOWN, '<org>'))
+  })
+
+  test('authenticated under A\'s claim asking for B is refused too', async () => {
+    const code = await inTx(async () => {
+      await db.query('SELECT set_config($1, $2, true)',
+        ['request.jwt.claims', JSON.stringify({ org_id: TENANT_A, role: 'authenticated' })])
+      await db.query('SET LOCAL ROLE authenticated')
+      return refusal(AVAIL, [TENANT_B, B_CHANNELS])
+    })
+    assert.equal(code, '22023')
+  })
+
+  test('a foreign organization is refused with an empty or NULL selection too', async () => {
+    assert.equal((await refused(TENANT_A, TENANT_B, []))?.code, '22023')
+    assert.equal((await refused(TENANT_A, TENANT_B, null))?.code, '22023')
+  })
+
+  test('authenticated under its own claim still answers', async () => {
+    const rows = await inTx(async () => {
+      await db.query('SELECT set_config($1, $2, true)',
+        ['request.jwt.claims', JSON.stringify({ org_id: TENANT_A, role: 'authenticated' })])
+      await db.query('SET LOCAL ROLE authenticated')
+      return (await db.query(AVAIL, [TENANT_A, A_CHANNELS])).rows
+    })
+    assert.equal(rows.length, 3)
+  })
+
+  test('its own organization still answers, empty selection included', async () => {
+    assert.equal((await asApp(TENANT_A, AVAIL, [TENANT_A, A_CHANNELS])).length, 3)
+    assert.equal((await asApp(TENANT_B, AVAIL, [TENANT_B, B_CHANNELS])).length, 3)
+    assert.equal((await asApp(TENANT_A, AVAIL, [TENANT_A, []])).length, 3)
+  })
+})
+
+// ── The row total: the rollup over actor types ──────────────────────────────
+// bob_cell_rollup is per (metric, actor_type), so bob-web painted each matrix
+// row's total with a rule of its own (Bob-New ESTADO, P-3). bob_cell_row_total
+// is that rule in the database, read from bob_cell_state: §6 over channels,
+// time and actor types, in §2's order. In each channel, the cells of actors
+// that cannot produce the metric (not_applicable) or are declared absent
+// (observed 0, actor_not_present) are left out while any other actor has a
+// cell there: neither makes the row inapplicable, and an absent actor's zero
+// must not paint the row observed while the actor that works there is pending
+// or not configured (absent is not zero, §2; review of #103).
+const EVENING = { from: '2026-11-18T16:00:00Z', to: '2026-11-18T17:00:00Z' }
+const RANK = { not_applicable: 1, not_configured: 2, pending: 3, not_observed: 4, observed: 5 }
+const STATE_AT = Object.fromEntries(Object.entries(RANK).map(([s, r]) => [r, s]))
+
+async function rowTotal(orgId, channels, frame) {
+  return (await asApp(orgId,
+    'SELECT * FROM bob.bob_cell_row_total($1, $2::uuid[], $3, $4)',
+    [orgId, channels, frame.from, frame.to])).map(norm)
+}
+
+// The rule, written again from the spec in JS, over bob_cell_state's cells.
+function rowOracle(list) {
+  const out = {}
+  const byMetric = Map.groupBy(list, (c) => c.metric)
+  // Ordered as the rollup orders them: first position in a cell's list, then
+  // first bucket, then name.
+  const reasonsAt = (cs, rank) => {
+    const seen = new Map()
+    for (const c of cs.filter((x) => RANK[x.state] === rank)) {
+      c.reasons.forEach((r, i) => {
+        const k = seen.get(r) ?? { pos: Infinity, at: Infinity }
+        seen.set(r, { pos: Math.min(k.pos, i + 1), at: Math.min(k.at, Date.parse(c.bucket_start)) })
+      })
+    }
+    return [...seen].sort(([ra, a], [rb, b]) => a.pos - b.pos || a.at - b.at || (ra < rb ? -1 : ra > rb ? 1 : 0))
+      .map(([r]) => r)
+  }
+  const standing = (cs) => (cs.some((c) => c.state === 'observed') ? 5 : Math.min(...cs.map((c) => RANK[c.state])))
+  const tier = (c) => (c.state === 'not_applicable' ? 3
+    : c.state === 'observed' && c.reasons.includes('actor_not_present') ? 2 : 1)
+  for (const [metric, all] of byMetric) {
+    const pool = [...Map.groupBy(all, (c) => c.channel_id).values()].flatMap((cs) => {
+      const best = Math.min(...cs.map(tier))
+      return cs.filter((c) => tier(c) === best)
+    })
+    const rank = standing(pool)
+    const observed = pool.filter((c) => c.state === 'observed')
+    const chans = Map.groupBy(pool, (c) => c.channel_id)
+    const excluded = [...chans].filter(([, cs]) => standing(cs) !== 5)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([id, cs]) => ({ channel_id: id, state: STATE_AT[standing(cs)], reasons: [...reasonsAt(cs, standing(cs))].sort() }))
+    out[metric] = {
+      state: STATE_AT[rank],
+      reasons: [...reasonsAt(pool, rank)].sort(),
+      value: rank === 5 ? observed.reduce((s, c) => s + c.value, 0) : null,
+      provisional: observed.some((c) => c.provisional),
+      n: [...chans.values()].filter((cs) => standing(cs) === 5).length,
+      m: chans.size,
+      excluded,
+    }
+  }
+  return out
+}
+
+// Reasons as sets here; their order has a test of its own.
+const shape = (r) => ({
+  state: r.state, reasons: [...r.reasons].sort(), value: r.value, provisional: r.provisional,
+  n: r.coverage.n, m: r.coverage.m,
+  excluded: r.coverage.excluded.map((e) => ({ ...e, reasons: [...e.reasons].sort() })),
+})
+
+describe('the row total · bob_cell_row_total, over actor types', () => {
+  const FN = `'bob.bob_cell_row_total(uuid, uuid[], timestamptz, timestamptz)'::regprocedure::oid`
+
+  test('it reads bob_cell_state, through pg_depend, and has a BEGIN ATOMIC body', async () => {
+    assert.equal(await reaches(FN, CELL), true)
+    const { rows: [{ atomic, definer }] } = await db.query(
+      `SELECT prosqlbody IS NOT NULL AS atomic, prosecdef AS definer FROM pg_proc WHERE oid = ${FN}`)
+    assert.deepEqual({ atomic, definer }, { atomic: true, definer: false })
+  })
+
+  test('bob_app and authenticated execute it; PUBLIC, anon, bob_feeder and bob_ai_ro do not', async () => {
+    const { rows } = await db.query(`
+      SELECT r, has_function_privilege(r, ${FN}, 'EXECUTE') AS can
+        FROM unnest(ARRAY['bob_app', 'authenticated', 'anon', 'bob_feeder', 'bob_ai_ro']) r`)
+    assert.deepEqual(Object.fromEntries(rows.map((x) => [x.r, x.can])),
+      { bob_app: true, authenticated: true, anon: false, bob_feeder: false, bob_ai_ro: false })
+    const { rows: [{ pub }] } = await db.query(`
+      SELECT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                      WHERE p.oid = ${FN} AND a.grantee = 0) AS pub`)
+    assert.equal(pub, false)
+  })
+
+  test('one row per metric, with the rule of the spec, against an oracle', async () => {
+    const H3 = { from: '2026-11-18T12:00:00Z', to: '2026-11-18T15:00:00Z' }
+    const cases = [
+      [A_CHANNELS, AFTERNOON], [A_CHANNELS, H3], [[VOICE], DAY], [[WEBSITE], DAY],
+      [[WHATSAPP], H3], [[CHAT, APP], AFTERNOON], [[WHATSAPP, VOICE, WEBSITE], AFTERNOON],
+      [[WHATSAPP, VOICE, CHAT], DAY], [[WEBSITE], EVENING],
+    ]
+    const seen = new Set()
+    for (const [chans, frame] of cases) {
+      const want = rowOracle(await cells(TENANT_A, chans, frame))
+      const got = await rowTotal(TENANT_A, chans, frame)
+      assert.deepEqual(got.map((r) => r.metric).sort(), Object.keys(want).sort())
+      for (const r of got) {
+        assert.equal(r.org_id, TENANT_A)
+        const { excluded, ...w } = want[r.metric]
+        const g = shape(r)
+        assert.deepEqual(g, { ...w, excluded }, `${r.metric} over ${chans.length} channels`)
+        seen.add(r.state)
+      }
+    }
+    for (const s of ['not_configured', 'pending', 'not_observed', 'observed']) {
+      assert.ok(seen.has(s), `never reached ${s}`)
+    }
+  })
+
+  // §2: reasons are ordered by who can fix them, and §3 step 2 fixes that
+  // order inside each cell. The total gathers them over actors and channels;
+  // it must never put two of those reasons the other way round from a cell
+  // that lists both (third review of #103: a first-position-then-name order
+  // did). Outside §3 step 2's list the spec fixes no order, and the fixture
+  // has no cell that would show one.
+  test('the reasons keep the order every cell gives them', async () => {
+    const H3 = { from: '2026-11-18T12:00:00Z', to: '2026-11-18T15:00:00Z' }
+    let pairs = 0
+    for (const [chans, frame] of [[A_CHANNELS, AFTERNOON], [A_CHANNELS, H3], [[WEBSITE], DAY],
+      [[VOICE, WEBSITE, APP], AFTERNOON], [[WEBSITE], EVENING]]) {
+      const list = await cells(TENANT_A, chans, frame)
+      const before = new Set()
+      for (const c of list) {
+        for (let i = 0; i < c.reasons.length; i++) {
+          for (let j = i + 1; j < c.reasons.length; j++) before.add(`${c.metric}|${c.reasons[i]}|${c.reasons[j]}`)
+        }
+      }
+      const check = (metric, reasons, where) => {
+        for (let i = 0; i < reasons.length; i++) {
+          for (let j = i + 1; j < reasons.length; j++) {
+            pairs++
+            assert.ok(!before.has(`${metric}|${reasons[j]}|${reasons[i]}`),
+              `${where}: ${reasons[j]} comes after ${reasons[i]}, against the cells`)
+          }
+        }
+      }
+      for (const t of await rowTotal(TENANT_A, chans, frame)) {
+        check(t.metric, t.reasons, t.metric)
+        for (const e of t.coverage.excluded) check(t.metric, e.reasons, `${t.metric} on ${e.channel_id}`)
+      }
+    }
+    assert.ok(pairs > 0, 'no total carried two reasons: the test is vacuous')
+  })
+
+  test('it agrees with the per-actor rollup', async () => {
+    const totals = await rowTotal(TENANT_A, A_CHANNELS, AFTERNOON)
+    const actors = Map.groupBy(await rollup(TENANT_A, A_CHANNELS, AFTERNOON), (r) => r.metric)
+    let withInapplicable = 0
+    for (const t of totals) {
+      const rows = actors.get(t.metric)
+      // A declared-absent actor is judged per channel, which the per-actor
+      // rollup cannot see; those rows are the oracle's and the hand case's.
+      if (rows.some((r) => r.reasons.includes('actor_not_present'))) continue
+      const counted = rows.filter((r) => r.state !== 'not_applicable')
+      const pool = counted.length ? counted : rows
+      const obs = pool.filter((r) => r.state === 'observed')
+      assert.equal(t.state, obs.length ? 'observed' : STATE_AT[Math.min(...pool.map((r) => RANK[r.state]))], t.metric)
+      assert.equal(t.value, obs.length ? obs.reduce((s, r) => s + r.value, 0) : null, t.metric)
+      assert.equal(t.provisional, obs.some((r) => r.provisional), t.metric)
+      if (counted.length && counted.length < rows.length) {
+        withInapplicable++
+        assert.notEqual(t.state, 'not_applicable', `${t.metric}: an inapplicable actor took the row`)
+      }
+    }
+    assert.ok(withInapplicable > 0, 'no row had an inapplicable actor beside applicable ones')
+  })
+
+  // Written by hand, not from the oracle (review of #103). The website in
+  // 16:00–17:00: human declared absent (observed 0, actor_not_present), asa
+  // pending (lag_not_declared), arep with no mix (not_configured), user not
+  // applicable. The absent zero must not paint the row observed.
+  test('a declared-absent actor does not paint the row observed over one that is not configured', async () => {
+    const r = one(await rowTotal(TENANT_A, [WEBSITE], EVENING), { metric: 'resolved' })
+    assert.deepEqual([r.state, r.reasons, r.value, r.provisional], ['not_configured', ['mix_not_declared'], null, false])
+    assert.deepEqual(r.coverage, { n: 0, m: 1, excluded: [{ channel_id: WEBSITE, state: 'not_configured', reasons: ['mix_not_declared'] }] })
+  })
+
+  // FR-11 over the row, by hand (second review of #103). The fixture always
+  // has a non-absent actor on every channel (arep has no mix), so the branch
+  // where a channel has declared-absent actors only is set up here: asa and
+  // arep declared absent on the website, beside human, which already is.
+  test('a channel whose actors are all declared absent is that channel\'s observed 0', async () => {
+    const [alone, beside] = await inTx(async () => {
+      await db.query(`INSERT INTO bob.channel_actor_mix (org_id, channel_id, actor_type, present)
+                      VALUES ($1, $2, 'asa', false), ($1, $2, 'arep', false)
+                      ON CONFLICT (org_id, channel_id, actor_type) DO UPDATE SET present = false`,
+      [TENANT_A, WEBSITE])
+      await db.query('SELECT set_config($1, $2, true)',
+        ['request.jwt.claims', JSON.stringify({ org_id: TENANT_A })])
+      await db.query('SET LOCAL ROLE bob_app')
+      const q = (chans) => db.query(
+        `SELECT * FROM bob.bob_cell_row_total($1, $2::uuid[], $3, $4) WHERE metric = 'resolved'`,
+        [TENANT_A, chans, EVENING.from, EVENING.to]).then((r) => norm(r.rows[0]))
+      return [await q([WEBSITE]), await q([WEBSITE, APP])]
+    })
+    assert.deepEqual([alone.state, alone.reasons, alone.value, alone.provisional],
+      ['observed', ['actor_not_present'], 0, false])
+    assert.deepEqual(alone.coverage, { n: 1, m: 1, excluded: [] })
+    assert.equal(beside.state, 'observed')
+    assert.equal(beside.coverage.n, 1)
+    assert.equal(beside.coverage.m, 2)
+    assert.deepEqual(beside.coverage.excluded.map((e) => e.channel_id), [APP])
+  })
+
+  test('R7 · an empty selection: not_applicable, no_channels_selected, one row per metric', async () => {
+    const list = await rowTotal(TENANT_A, [], AFTERNOON)
+    const metrics = new Set((await rollup(TENANT_A, [], AFTERNOON)).map((r) => r.metric))
+    assert.deepEqual(list.map((r) => r.metric).sort(), [...metrics].sort())
+    for (const r of list) {
+      assert.deepEqual([r.state, r.reasons, r.value, r.provisional, r.coverage],
+        ['not_applicable', ['no_channels_selected'], null, false, { n: 0, m: 0, excluded: [] }])
+    }
+  })
+
+  test('under A\'s claim, B\'s channels give nothing', async () => {
+    assert.deepEqual(await rowTotal(TENANT_A, B_CHANNELS, AFTERNOON), [])
+    assert.ok((await rowTotal(TENANT_B, B_CHANNELS, AFTERNOON)).length > 0)
+  })
+
+  // As M-4 for Available: a new function does not answer for an organization
+  // the caller cannot see, with or without channels (second review of #103).
+  test('under A\'s claim, B and an unknown org are refused, 22023, with or without channels', async () => {
+    const refusedTotal = (org, chans) => asApp(TENANT_A,
+      'SELECT * FROM bob.bob_cell_row_total($1, $2::uuid[], $3, $4)', [org, chans, AFTERNOON.from, AFTERNOON.to])
+      .then(() => null, (e) => e.code)
+    for (const [org, chans] of [[TENANT_B, B_CHANNELS], [TENANT_B, []], [TENANT_B, null],
+      [null, A_CHANNELS], ['cccccccc-0000-4000-8000-0000000000ff', []]]) {
+      assert.equal(await refusedTotal(org, chans), '22023', `${org} with ${JSON.stringify(chans)}`)
+    }
+  })
+})

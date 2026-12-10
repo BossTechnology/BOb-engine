@@ -1,0 +1,1 @@
+- feat(db): el total de cada fila de la matriz sale de la base (`bob.bob_cell_row_total`) y `bob_available_state` rechaza una organización que el llamador no ve (M-4); M-6 (TEMP de PUBLIC) queda como hallazgo para el alta de Bzzz.

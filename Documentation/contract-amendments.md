@@ -5993,3 +5993,177 @@ el commit siguiente, y con eso el paso pasa.
 **Fuera de este cambio.** El job de `install-approval.yml`
 (`pull_request_target`) sale con `startup_failure` en este PR y en otros PR
 abiertos de antes; no lo toca este guard.
+
+## Slice 3: seguimientos de la revisión de #40 (9 dic)
+
+Tres cosas que la revisión del #40 dejó anotadas («To follow up, not built»,
+arriba) y una que pidió bob-web (Bob-New `ESTADO.md`, «P-3 · Slice 3»). Test
+primero, sobre un stack local propio (15.19). Ningún cambio de contrato: la
+función nueva es de lectura y no toca proyecciones.
+
+### F-77 · M-4 · `bob_available_state` rechaza una organización que el llamador no ve
+
+**Antes.** Con el claim de A, `bob_available_state(B, …)` respondía:
+`bob_availability()` no veía ninguna fila de B bajo RLS y decía lo mismo que de
+una organización propia sin configurar (`mix_not_declared`, ceros observados).
+No filtraba nada medido, pero tampoco decía «no es tuya».
+
+**Ahora** (`20261209120000_available_refuses_foreign_org.sql`). NULL, una
+organización que no existe y una ajena dan el mismo error, `22023`
+(`invalid_parameter_value`), con el mismo mensaje salvo el uuid dado: el rechazo
+no dice si la otra organización existe. «La ve» es RLS sobre
+`bob.organizations` con el claim del llamador (F-46 para `bob_app`, la política
+de siempre para `authenticated`), como `bob_evaluate` rechaza NULL y una
+desconocida. El chequeo es `bob.bob_require_visible_org(uuid)`, plpgsql,
+invoker, en `bob` (lee `bob`; F-47), porque un cuerpo `BEGIN ATOMIC` no puede
+lanzar un error; `bob_available_state` lo llama como filtro de una sola vez y
+conserva su cuerpo `BEGIN ATOMIC`, su firma, sus columnas y sus permisos. Nadie
+en bob-web la llama; sus consumidores son los tests del Slice 3.
+
+**El total nuevo también rechaza.** `bob_cell_row_total` llama al mismo
+chequeo, con canales y sin ellos (segunda revisión de #103). Si la organización
+es la del llamador pero no ve ninguno de los canales pedidos, o el marco está
+vacío, responde cero filas: ni R7 ni rechazo. Una fila que falta no es un 0;
+bob-web tiene que pintarla como sin dato. Un total observado distinto de cero
+puede traer `none_observed`, porque junta los motivos de todas sus celdas
+observadas y algunas son cero (el rollup hace lo mismo): bob-web no debe leer ese
+motivo como «la cifra es cero».
+
+**No cambia.** `bob_cell_state` y `bob_cell_rollup` no rechazan una
+organización ajena. Con canales, responden vacío para los de otra organización
+(RLS). Con la selección vacía, el rollup responde la fila R7 de cada métrica
+(`not_applicable`, `no_channels_selected`) con el `org_id` que se le dio,
+exista o no: nada medido y nada que distinga si existe. Si se quiere el mismo
+rechazo en ellas, es otra migración.
+
+### F-75 · M-6 · PUBLIC tiene TEMP en la base, y `bob_migrador` no lo puede quitar · para Bzzz y Henry
+
+**Medido.** La base `postgres` tiene `=Tc/postgres`: PUBLIC puede conectarse y
+crear objetos temporales. Como `bob_migrador` (NOSUPERUSER, NOCREATEROLE, con
+CREATE en la base), `REVOKE TEMP ON DATABASE postgres FROM PUBLIC` **no falla**:
+Postgres emite `WARNING: no privileges could be revoked for "postgres"`, termina
+en `REVOKE` y el ACL queda igual. Solo el dueño de la base (o quien concedió el
+privilegio) lo quita; `GRANTED BY postgres` da `grantor must be current user`.
+Medido en 15.19 (stack local) y en un Postgres 16 limpio con un dueño de la base
+que no es superusuario; la regla del grantor no cambia en 17.
+
+**Por eso no va como migración de `bob`.** En la caja la aplicaría
+`bob_migrador` y quedaría como aplicada sin haber quitado nada. No se rodea
+(con un rol más alto, con `SET ROLE`, ni con un paso en `instalar-bob.sh`).
+
+**Qué hace falta.** Que lo decida y lo haga quien es dueño de la base en la
+caja, en el alta de Bzzz (`generar-secretos-vecina.sh`), como el `GRANT CREATE`
+de #450: `REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC` como `postgres`, y
+`GRANT TEMPORARY` solo a los roles que lo necesiten. Antes, medir quién usa
+tablas temporales (PostgREST, GoTrue, Realtime, el alimentador): si alguno las
+usa, el revoke lo rompe. P5 (`docs/p5-application-layer.md`, la matriz de
+permisos) lista hoy CONNECT y TEMPORARY para los roles de la aplicación.
+
+### El total de la fila: `bob_cell_row_total`
+
+**Por qué.** `bob_cell_rollup` es por `(metric, actor_type)`. El total de cada
+fila de la matriz no tenía rollup, y bob-web lo pintaba con una regla propia en
+TypeScript (`totalState` en `lib/bob/matrix.ts`), contra el §7 de la spec («no
+rule lives in TypeScript»).
+
+**Qué es** (`20261209120100_slice3_row_total.sql`). El §6 también sobre los
+tipos de actor, leído de `bob_cell_state`: una fila por métrica con
+`org_id, metric, state, reasons, value, provisional, coverage`.
+- En cada canal cuentan las celdas de los actores que pueden producir la
+  métrica y no están declarados ausentes. Si no hay ninguna, las de los
+  ausentes (`observed` 0 con `actor_not_present`: el 0 observado del canal,
+  FR-11); si tampoco, las `not_applicable`. `not_applicable` es del par `(metric, actor_type)`
+  (§3, paso 1): si contara, el total de Resolved sería siempre
+  `not_applicable`, porque el cliente no resuelve (la web ya lo dejaba fuera).
+  El cero de un ausente tampoco puede pintar la fila observada mientras el actor
+  que trabaja el canal está pendiente o sin configurar: ausente no es cero (§2).
+  La primera versión lo contaba, y la revisión de #103 lo encontró (WEBSITE,
+  `resolved`, 16:00–17:00 del 18 nov: salía `observed` 0 con cobertura 1 de 1;
+  ahora sale `not_configured` con `mix_not_declared`).
+- `observed` si alguna celda lo está; si no, el primer estado en el orden del §2.
+- `value`: la suma de las celdas observadas; NULL si no hay ninguna.
+- `provisional` si alguna observada lo es. `reasons`: primero en el orden del
+  §3, paso 2 (quién puede arreglarlo, §2), y los demás por posición, primer
+  bucket y nombre. La posición dentro de una celda no basta al juntar actores
+  con listas distintas: la tercera revisión de #103 midió el total de
+  `abandoned` en WEBSITE con `idle_bound_not_declared` antes de
+  `mix_not_declared`, al revés que cada celda. `coverage`: `n` son los canales con alguna
+  celda observada; `m`, los que devuelve `bob_cell_state` para la métrica (los
+  seleccionados que el llamador ve, no todos los seleccionados), como en el
+  rollup.
+- Selección vacía (R7): `not_applicable` con `no_channels_selected`, una fila
+  por métrica, la respuesta del rollup.
+- En `bob`, invoker bajo RLS, cuerpo `BEGIN ATOMIC`, EXECUTE para `bob_app` y
+  `authenticated` y nadie más, como el rollup.
+
+**Diferencia con la regla de la web.** La web tomaba la cobertura del primer
+actor observado y contaba el cero de un ausente; aquí la cobertura es de la
+fila y el ausente no decide el estado.
+
+**Rendimiento** (stack local, 5 canales, como `bob_app`). Los motivos se
+agregan con `GROUP BY`, no con una subconsulta por grupo (la revisión midió
+15,8 s para dos días). Dos días, 155 520 celdas: 0,7 s. Un mes, 2,4 millones de
+celdas: 16,6 s, con `bob_cell_state` sola en 3,3 s. Para marcos de un mes queda
+abierto lo del §10 (materializar si el `EXPLAIN` lo pide). `bob_cell_rollup`
+tiene el patrón de subconsultas que se quitó aquí; no se toca en este PR.
+`authenticated` tiene `statement_timeout` de 8 s en la base local: un marco de
+un mes por PostgREST fallaría (57014). bob-web lee como `bob_app` desde el
+servidor, pero el marco que pida tiene que caber en su propio límite.
+
+**Lo que no se ejercita.** La rama «todas las celdas de un canal son
+`not_applicable`» no se alcanza con el catálogo de hoy (toda métrica con grano
+de actor tiene un actor aplicable). Dos mutantes dan lo mismo y no pueden verse:
+poner al ausente en el mismo nivel que el `not_applicable` (sus celdas no traen
+motivos ni valor, y la observada gana igual) y quitar el rechazo solo de la rama
+R7 (el filtro de la otra rama se evalúa una vez, sin filas, y ya rechaza).
+
+**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 17 tests;
+los dos que comprueban que la organización propia sigue respondiendo son de no
+regresión y pasaban antes, el resto se vio en rojo): el total contra un oráculo escrito otra
+vez en JS desde la regla sobre las celdas de `bob_cell_state` (nueve selecciones
+y marcos; los motivos se comparan como conjuntos), un test de orden por pares
+(el total nunca invierte dos motivos del §3 paso 2 que una celda trae en orden), el caso de la revisión escrito a
+mano, un canal con todos sus actores declarados ausentes (FR-11, escrito a mano
+en una transacción, porque el fixture siempre tiene un actor sin mezcla), contra el rollup por actor, R7, tenancy, `pg_depend` y permisos; y
+M-4 con `bob_app` y `authenticated`, también con la selección vacía o NULL.
+
+**Sabotajes, todos en rojo** (y vueltos atrás: 63 de 63):
+
+| Sabotaje | Lo atrapa |
+|---|---|
+| el chequeo devuelve `true` sin mirar | los cuatro de M-4 |
+| el chequeo solo mira NULL | los cuatro de M-4 |
+| el total cuenta las celdas `not_applicable` | el oráculo y el acuerdo con el rollup |
+| `value` 0 cuando nada está observado | el oráculo y el acuerdo con el rollup |
+| `provisional` siempre falso | el oráculo y el acuerdo con el rollup |
+| `n` cuenta todos los canales | el oráculo |
+| sin R7 | R7 |
+| EXECUTE a PUBLIC | permisos |
+| el ausente cuenta en el pool | el oráculo y el caso escrito a mano |
+| el `not_applicable` cuenta en el pool | el oráculo, el rollup y el caso a mano |
+| motivos en orden alfabético, o por posición como el rollup | el test de orden |
+| `n` cuenta todos los canales (regla nueva) | el oráculo y el caso a mano |
+| el ausente por debajo del `not_applicable` | FR-11 a mano |
+| el total sin rechazo de organización | el rechazo del total |
+
+Dos mutantes no se ven y no pueden verse: sumar `value` sin filtrar por
+`observed`, y `provisional` sobre todas las celdas. Las celdas sin observar
+traen `value` NULL y `provisional` falso, así que dan lo mismo.
+
+**En bob-web, después de fusionar.** Un PR de Bob-New que mueve
+`BOB_ENGINE_REF` al commit de `main` y cambia `totalState` por una lectura de
+`bob.bob_cell_row_total` (ADR 0007). No se abre hasta que Henry fusione este.
+
+### F-76 · `bob_cell_rollup` ordena los motivos por posición, no por el §3
+
+La tercera revisión de #103 lo encontró en el total y el total ya lo corrige
+(arriba). El rollup por actor tiene la misma regla entre canales: junta los
+motivos por la posición mínima que ocupan en alguna celda, el primer bucket y
+el nombre. Si dos canales dan listas distintas, puede poner un motivo que el
+cliente no arregla (`no_ground_truth`, `no_definition:*`) delante de uno que sí
+(`source_key_unset`). La interfaz muestra el primero y «and N more». Fuera de
+la lista del §3 paso 2 (`not_sealed`, `none_observed`, `lag_not_declared`) la
+spec no fija orden, y el total, como el rollup, sigue por posición, primer bucket
+y nombre. No se
+cambia aquí: es `CREATE OR REPLACE` de una función que bob-web ya lee, y va en
+su propia migración, con el mismo test de orden que tiene el total.

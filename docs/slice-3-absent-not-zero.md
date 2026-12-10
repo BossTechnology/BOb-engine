@@ -313,6 +313,21 @@ and time:
 - The hundred-percent rule (FR-10 to FR-14) is untouched, because coverage
   labels the sum without changing it.
 
+**The row total** (follow-up of 9 Dec). `bob_cell_row_total(org, channels[],
+from, to)` is the same rule over actor types as well: one row per metric, for
+the total column of the matrix. In each channel it counts the actors that can
+produce the metric and are not declared absent; if there are none, the declared
+absent ones (observed 0, `actor_not_present`); if none either, the
+`not_applicable` ones: inapplicability belongs to the pair
+`(metric, actor_type)` (§3 step 1), and an absent actor's zero must not paint
+the row observed while the actor that works the channel is pending or not
+configured (absent is not zero). A channel with absent actors only is their
+observed 0 (FR-11). Coverage counts a channel as observed when any actor of its
+pool is observed in it. Its reasons follow §3 step 2's order first, then the others. An
+organization the caller cannot see is refused (22023), as Available's
+translation is; with no visible channel among those asked, or an empty frame,
+it returns no rows, and a missing row is no figure, never a zero.
+
 ## 7 · Where it lives (G7)
 
 In the database, as one implementation:
@@ -322,6 +337,7 @@ In the database, as one implementation:
 | The catalog (§4) | table in `bob`, configuration | Metric → source, required declarations, applicable actor types |
 | `bob_cell_state(org, channels[], from, to)` | set-returning function, invoker, under RLS; in `bob` with `search_path = bob, public`, because it reads `bob` and the P5 restore of `bob` alone must carry it (PR #40, F-47) | One row per `(org_id, channel_id, metric, actor_type, bucket_start)` **inside the frame**: `state`, `reasons TEXT[]`, `value`, `provisional`, `liveness_source`. §3 is resolved here, in SQL (R4) |
 | `bob_cell_rollup(org, channels[], from, to)` | function beside it, in `bob` | §6, over `bob_cell_state` |
+| `bob_cell_row_total(org, channels[], from, to)` | function beside it, in `bob` | §6 over actor types too: the row total, over `bob_cell_state` |
 | Available's translation (§4) | function beside it, in `bob` | FR-23 reasons → `(state, reasons)` |
 | `v_ai_cell_state` | definer view in `bob` over a definer function in `bob`, owned by the migration owner, granted to `bob_ai_ro` alone | BObee's face: `bob_cell_state` over a fixed trailing frame (the current day), filtered explicitly on the caller's `org_id` claim, never `display_name` (IR-1). An unobserved channel arrives as a value, not an absence (R6) |
 
@@ -489,7 +505,8 @@ rulings.
   the feeder writes it, is decided when Slice 7 is drawn. Either way the
   vocabulary is this one.
 - **Materialising** `bob_cell_state`, only if the `EXPLAIN` on a real frame
-  asks for it.
+  asks for it. Measured on 9 Dec, locally: the row total over a month of five
+  channels (2.4 million cells) takes 16.6 s, `bob_cell_state` alone 3.3 s.
 - **D-33** (rendering "rebuilt after it sealed") stays open. A rebuilt cell is
   still `observed`.
 - **F-34**, AREP ref resolution.
