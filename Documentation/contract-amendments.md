@@ -5904,7 +5904,7 @@ arriba) y una que pidió bob-web (Bob-New `ESTADO.md`, «P-3 · Slice 3»). Test
 primero, sobre un stack local propio (15.19). Ningún cambio de contrato: la
 función nueva es de lectura y no toca proyecciones.
 
-### F-69 · M-4 · `bob_available_state` rechaza una organización que el llamador no ve
+### F-77 · M-4 · `bob_available_state` rechaza una organización que el llamador no ve
 
 **Antes.** Con el claim de A, `bob_available_state(B, …)` respondía:
 `bob_availability()` no veía ninguna fila de B bajo RLS y decía lo mismo que de
@@ -5927,7 +5927,10 @@ en bob-web la llama; sus consumidores son los tests del Slice 3.
 chequeo, con canales y sin ellos (segunda revisión de #103). Si la organización
 es la del llamador pero no ve ninguno de los canales pedidos, o el marco está
 vacío, responde cero filas: ni R7 ni rechazo. Una fila que falta no es un 0;
-bob-web tiene que pintarla como sin dato.
+bob-web tiene que pintarla como sin dato. Un total observado distinto de cero
+puede traer `none_observed`, porque junta los motivos de todas sus celdas
+observadas y algunas son cero (el rollup hace lo mismo): bob-web no debe leer ese
+motivo como «la cifra es cero».
 
 **No cambia.** `bob_cell_state` y `bob_cell_rollup` no rechazan una
 organización ajena. Con canales, responden vacío para los de otra organización
@@ -6017,11 +6020,12 @@ poner al ausente en el mismo nivel que el `not_applicable` (sus celdas no traen
 motivos ni valor, y la observada gana igual) y quitar el rechazo solo de la rama
 R7 (el filtro de la otra rama se evalúa una vez, sin filas, y ya rechaza).
 
-**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 16 tests;
+**Tests** (`tests/slice3-cell-state.test.mjs`, dos bloques nuevos, 17 tests;
 los dos que comprueban que la organización propia sigue respondiendo son de no
 regresión y pasaban antes, el resto se vio en rojo): el total contra un oráculo escrito otra
 vez en JS desde la regla sobre las celdas de `bob_cell_state` (nueve selecciones
-y marcos, con el orden exacto de los motivos), el caso de la revisión escrito a
+y marcos; los motivos se comparan como conjuntos), un test de orden por pares
+(el total nunca invierte dos motivos del §3 paso 2 que una celda trae en orden), el caso de la revisión escrito a
 mano, un canal con todos sus actores declarados ausentes (FR-11, escrito a mano
 en una transacción, porque el fixture siempre tiene un actor sin mezcla), contra el rollup por actor, R7, tenancy, `pg_depend` y permisos; y
 M-4 con `bob_app` y `authenticated`, también con la selección vacía o NULL.
@@ -6040,7 +6044,7 @@ M-4 con `bob_app` y `authenticated`, también con la selección vacía o NULL.
 | EXECUTE a PUBLIC | permisos |
 | el ausente cuenta en el pool | el oráculo y el caso escrito a mano |
 | el `not_applicable` cuenta en el pool | el oráculo, el rollup y el caso a mano |
-| motivos en orden alfabético | el oráculo |
+| motivos en orden alfabético, o por posición como el rollup | el test de orden |
 | `n` cuenta todos los canales (regla nueva) | el oráculo y el caso a mano |
 | el ausente por debajo del `not_applicable` | FR-11 a mano |
 | el total sin rechazo de organización | el rechazo del total |
@@ -6060,6 +6064,9 @@ La tercera revisión de #103 lo encontró en el total y el total ya lo corrige
 motivos por la posición mínima que ocupan en alguna celda, el primer bucket y
 el nombre. Si dos canales dan listas distintas, puede poner un motivo que el
 cliente no arregla (`no_ground_truth`, `no_definition:*`) delante de uno que sí
-(`source_key_unset`). La interfaz muestra el primero y «and N more». No se
+(`source_key_unset`). La interfaz muestra el primero y «and N more». Fuera de
+la lista del §3 paso 2 (`not_sealed`, `none_observed`, `lag_not_declared`) la
+spec no fija orden, y el total, como el rollup, sigue por posición, primer bucket
+y nombre. No se
 cambia aquí: es `CREATE OR REPLACE` de una función que bob-web ya lee, y va en
 su propia migración, con el mismo test de orden que tiene el total.

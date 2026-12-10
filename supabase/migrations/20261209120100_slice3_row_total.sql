@@ -37,7 +37,7 @@
 --
 -- An organization the caller cannot see is refused (22023), with or without
 -- channels, through bob_require_visible_org, as bob_available_state (M-4,
--- F-69, migration 20261209120000). bob_cell_rollup does not refuse yet.
+-- F-77, migration 20261209120000). bob_cell_rollup does not refuse yet.
 --
 -- Channel figures (actor_type NULL: sentiment, health) have one actor grain,
 -- so their total is the rollup's row, without the actor_type column.

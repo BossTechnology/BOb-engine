@@ -315,9 +315,10 @@ and time:
 
 **The row total** (follow-up of 9 Dec). `bob_cell_row_total(org, channels[],
 from, to)` is the same rule over actor types as well: one row per metric, for
-the total column of the matrix. In each channel, the cells of actors that are
-`not_applicable` or declared absent (observed 0, `actor_not_present`) are left
-out while another actor has a cell there: inapplicability belongs to the pair
+the total column of the matrix. In each channel it counts the actors that can
+produce the metric and are not declared absent; if there are none, the declared
+absent ones (observed 0, `actor_not_present`); if none either, the
+`not_applicable` ones: inapplicability belongs to the pair
 `(metric, actor_type)` (§3 step 1), and an absent actor's zero must not paint
 the row observed while the actor that works the channel is pending or not
 configured (absent is not zero). A channel with absent actors only is their

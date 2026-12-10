@@ -1105,8 +1105,10 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
 
   // §2: reasons are ordered by who can fix them, and §3 step 2 fixes that
   // order inside each cell. The total gathers them over actors and channels;
-  // it must never put two reasons the other way round from a cell that lists
-  // both (third review of #103: a first-position-then-name order did).
+  // it must never put two of those reasons the other way round from a cell
+  // that lists both (third review of #103: a first-position-then-name order
+  // did). Outside §3 step 2's list the spec fixes no order, and the fixture
+  // has no cell that would show one.
   test('the reasons keep the order every cell gives them', async () => {
     const H3 = { from: '2026-11-18T12:00:00Z', to: '2026-11-18T15:00:00Z' }
     let pairs = 0

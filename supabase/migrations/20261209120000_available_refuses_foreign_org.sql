@@ -1,5 +1,5 @@
 -- ════════════════════════════════════════════════════════════════════════════
--- BOb v1 · Slice 3, follow-up · M-4 (F-69)
+-- BOb v1 · Slice 3, follow-up · M-4 (F-77)
 -- bob_available_state refuses an organization the caller cannot see.
 --
 -- Found in the review of PR #40. Under A's claim, bob_available_state(B, …)
@@ -41,7 +41,7 @@ END
 $$;
 
 COMMENT ON FUNCTION bob.bob_require_visible_org(UUID) IS
-  'M-4 (F-69). True when the caller sees the organization under RLS; otherwise '
+  'M-4 (F-77). True when the caller sees the organization under RLS; otherwise '
   'raises 22023, the same for NULL, unknown and foreign. Invoker.';
 
 CREATE OR REPLACE FUNCTION bob.bob_available_state(
@@ -80,7 +80,7 @@ COMMENT ON FUNCTION bob.bob_available_state(UUID, UUID[], BIGINT, NUMERIC, NUMER
   'Slice 3 spec §4. Available in the cell''s shape: mix_not_declared is '
   'not_configured, no_channels_selected is not_applicable (R7), every other '
   'FR-23 reason is an observed 0 carrying that reason. Refuses (22023) an '
-  'organization the caller cannot see (M-4, F-69).';
+  'organization the caller cannot see (M-4, F-77).';
 
 -- Postgres hands EXECUTE on a new function to PUBLIC. Taken back, then given
 -- to the two roles that execute bob_available_state, which runs as its caller.
