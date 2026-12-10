@@ -5658,3 +5658,126 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 **En la caja, después del deploy.** Declarar el canal `ycloud-atencion-febor`
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
+
+## bob_evaluador: el cuarto rol (ADR 0004, 9 dic)
+
+**Enmienda a P5 §6.3, por decisión de Henry del 9 dic (ADR 0004, PR #100).** El
+guard firmado «tres roles, no más» pasa a **cuatro roles**. El cuarto,
+`bob_evaluador`, es el rol del timer que corre `bob.bob_evaluate(org)` cada 60 s
+en la caja, y está acotado:
+- NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION,
+  CONNECTION LIMIT 1. En la caja lo crea el alta de Bzzz (`bob.conf`, `ROLES=`,
+  PR aparte en Bzzz); en CI, `supabase/provision/alta-ci.sql`. La credencial
+  LOGIN del timer queda pendiente para ese alta.
+- USAGE en el esquema `bob` y EXECUTE en `bob.bob_evaluate(uuid)`, los dos sin
+  opción de concesión. Nada más: ninguna tabla, ninguna otra función (en
+  especial no `bob_evaluate_at`, que mueve el reloj), ninguna pertenencia a otro
+  rol, ningún privilegio por defecto, ningún ajuste de rol.
+- Ningún otro rol (`bob_app`, `bob_feeder`, `bob_ai_ro`, `authenticated`,
+  `anon`, `service_role`, PUBLIC) gana EXECUTE sobre `bob_evaluate*`. Slice 5 §9
+  sigue en pie para ellos; su guard admite solo a `bob_evaluador` y solo sobre
+  `bob_evaluate(uuid)`.
+- El timer no usa la credencial del dueño (P5 §3.4): `bob_evaluate` es SECURITY
+  DEFINER. El id de la organización sale de `BOB_ORG_ID` en un fichero
+  `KEY=VALUE`; el rol no lee ninguna tabla.
+
+**Migración `20261209100000_evaluador_role.sql`** (resto, no la cadena de
+instalación, que sigue fijada por sha256). Crea el rol si falta y quien la corre
+puede crear roles (CI y local, como `postgres`). En la caja `resto` la corre
+`bob_migrador`, NOCREATEROLE: si el alta no creó el rol, la migración lanza
+`insufficient_privilege` y no se concede ni se anota nada (falla cerrada). Si el
+rol existe con SUPERUSER, BYPASSRLS, CREATEDB, CREATEROLE o REPLICATION, también
+lanza. El `COMMENT ON ROLE` va solo donde la migración crea el rol, porque pide
+CREATEROLE. La versión es mayor que todas las de `main` y que la
+`20261201100200` de `release/febor-v2`, así que `resto` la descubre.
+
+**El guard.** `scripts/box-checks.mjs`:
+- `BOB_ROLES` suma `bob_evaluador`, y `threeRolesFindings` pasa a
+  `bobRolesFindings`. `box-check.mjs` imprime «four roles, no more», y
+  `ensayo-migracion-lab.sh` lo busca así.
+- `evaluadorFindings` descubre la huella del rol en `pg_shdepend` (esta base y
+  los objetos compartidos): dueño, permisos (también de columna), políticas y
+  privilegios por defecto. Además mira atributos, límite de conexión,
+  pertenencias y ajustes de rol, que lo esperado sea exacto (sin CREATE, sin
+  opción de concesión) y quién más puede ejecutar cualquier `bob_evaluate*`.
+  `bobRolesFindings` lo incluye, así que la caja lo corre.
+- Otra base del mismo clúster no se lee: el chequeo de caja lee la base a la
+  que se conecta.
+- Un `GRANT CONNECT ON DATABASE … TO bob_evaluador` por nombre es un hallazgo.
+  Si el alta de Bzzz concede CONNECT por rol, el chequeo de caja sale rojo y hay
+  que decidir.
+
+**El guion y las unidades** (`scripts/caja/`, solo `psql` en la caja):
+- `evaluar-bob.sh` lee `BOB_ORG_ID` por clave (nunca `source`) y exige que sea
+  un uuid. Lee la credencial (`EVALUADOR_USUARIO`, `EVALUADOR_CLAVE`,
+  `EVALUADOR_HOST`, `EVALUADOR_PUERTO`, `EVALUADOR_BASE`) de
+  `$CREDENTIALS_DIRECTORY/evaluador.env`, que da `LoadCredential`.
+- Rechaza `PGPASSWORD` en el entorno y borra toda variable `PG*` (`PGOPTIONS`
+  podía hacer SET ROLE). Escribe un pgpass en un directorio privado y exige
+  SCRAM.
+- Corre un solo `psql -X -1 -v ON_ERROR_STOP=1`, con la organización como
+  variable ligada (`:'org'`) en un heredoc entre comillas. Antes de evaluar se
+  niega si la sesión es superusuario o dueña de `bob_evaluate` (o puede actuar
+  como ella). Sale con 2 si rechaza la configuración y con el código de psql si
+  falla, nunca 0.
+- `bob-evaluar.service`: oneshot, `DynamicUser`, `NoNewPrivileges`,
+  `ProtectSystem=strict`, `PrivateTmp`, sin capacidades, `LoadCredential`,
+  `TimeoutStartSec=55s`. `bob-evaluar.timer`: `OnUnitActiveSec=60s`.
+- Empaquetarlo en Bob-New `deploy/caja` es otro PR.
+
+**Dónde corren las pruebas.** Al final de `tests/p5-roles.test.mjs`, que el job
+«Contracts, schema and naming» ya corre. No hay archivo de test nuevo porque
+este cambio no toca `.github/workflows/ci.yml`: el agente no pudo stagearlo, y
+un archivo nuevo sin paso dejaría rojo «Every guard runs in CI». El nombre del
+paso de p5-roles en `ci.yml` todavía dice «three roles»; renombrarlo queda para
+Henry. En CI el guion corre con el `psql` del runner, como en la caja.
+
+**Listas de roles extendidas** (para que no queden ciegas al cuarto):
+- `tests/helpers/rls.mjs`: `NEVER_TRUNCATES` y `STAGING_GRANTS`.
+- `tests/slice2-schema.test.mjs` (F-58) y `tests/slice5-thresholds.test.mjs`
+  (R2, F-58).
+- `tests/slice4-sentiment.test.mjs`, `tests/slice7-drilldowns.test.mjs`,
+  `tests/users-access.test.mjs` y `tests/p5-q6-member-refs.test.mjs`.
+- `scripts/f58/revocar.sql`, `revocar.sh` y su README.
+- El desinstalar del ensayo (`scripts/ensayo/desinstalar-bob.sh`) ya descubría
+  los roles de los `CREATE ROLE` de las migraciones. Quita `bob_evaluador` sin
+  cambiar código; su test lo comprueba ahora.
+- `scripts/demo` no enumera roles más allá de los que usa (`bob_app`,
+  `bob_feeder`): no cambia.
+- `supabase/provision/bob.sql` no cambia: sigue idéntico al de bzzz#450.
+
+### Vistos fallar
+
+Cada sabotaje se aplicó al código o a la base viva, se vio rojo el test
+nombrado y se deshizo. La corrida de después es verde.
+
+| | Sabotaje | Rojo |
+|---|---|---|
+| 1 | `evaluadorFindings` no lee `pg_shdepend` | SELECT en tabla, permiso de columna, función fuera de `bob`, privilegio por defecto, CONNECT en la base (5) |
+| 2 | no mira otro privilegio en el esquema | CREATE en el esquema `bob` |
+| 3 | no mira la opción de concesión | EXECUTE WITH GRANT OPTION |
+| 4 | no mira quién más ejecuta `bob_evaluate*` | otro rol gana EXECUTE (`bob_app`, PUBLIC) |
+| 5 | sin atributos / sin límite de conexión | BYPASSRLS, REPLICATION, límite 5 |
+| 6 | sin pertenencias | pertenencia a `bob_app` |
+| 7 | sin ajustes de rol | `ALTER ROLE … SET` |
+| 8 | un rol que falta da verde | «a missing bob_evaluador» |
+| 9 | no avisa si falta lo esperado | **ciego en la primera corrida**; se agregó «without its EXECUTE», que lo ve |
+| 10 | `bobRolesFindings` sin `evaluadorFindings` | **ciego en la primera corrida**; se agregó «the roles guard the box runs carries the bound», que lo ve |
+| 11 | `BOB_ROLES` sin `bob_evaluador` | `p5-roles`: «four roles» y el box-check de punta a punta |
+| 12 | la migración sigue sin el rol (sin lanzar, GRANT condicional) | «without the role, as a NOCREATEROLE owner» |
+| 13 | la migración no mira atributos de más | «with the role present but privileged» |
+| 14 | EXECUTE en `bob_evaluate_at` para `bob_evaluador` (base viva) | Slice 5 §9 |
+| 15 | sin EXECUTE en `bob_evaluate(uuid)` para `bob_evaluador` (base viva) | Slice 5 §9 |
+| 16 | guion sin guarda de superusuario | «as a superuser» |
+| 17 | guion sin guarda de dueño | «as the owner» |
+| 18 | guion sin validar el uuid | los cuatro BOB_ORG_ID malos |
+| 19 | guion que no borra `PG*` | «PGOPTIONS … not obeyed» |
+| 20 | heredoc sin comillas / org interpolado | «binds the organization» (2) |
+| 21 | sin ON_ERROR_STOP | organización inexistente sale 0; «binds» |
+| 22 | credencial legible por otros aceptada | «readable by others» |
+| 23 | PGPASSWORD aceptado | «a password in the environment» |
+| 24 | timer a 120 s; NoNewPrivileges=no; clave por Environment | las dos pruebas de las unidades |
+| 25 | `bob_evaluador` con ALL en las tablas y EXECUTE en todas las funciones de `bob` (base viva) | cada lista extendida: Slice 5 (5), users-access, Slice 4 (2), Slice 7 21b, P5 Q6 (2), tenancy TRUNCATE, p5-roles, evaluador (6) |
+| 26 | `revocar.sql` sin `bob_evaluador`, con esos permisos puestos | F-58 de `slice2-schema` (2) |
+
+Los dos ciegos (9 y 10) se cerraron antes de dar el guard por bueno.

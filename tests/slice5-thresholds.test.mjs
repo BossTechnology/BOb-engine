@@ -594,7 +594,7 @@ describe('§8 · D-31 · a refusal is a row with its reason', () => {
 })
 
 // ── §9 · who runs it ──────────────────────────────────────────────────────
-describe('§9 · the tenant is explicit, and no application role runs it', () => {
+describe('§9 · the tenant is explicit, and no application role runs it (only bob_evaluador, ADR 0004)', () => {
   test('NULL and an unknown organization raise', async () => {
     await inTx(async () => {
       assert.ok(await refusal('SELECT * FROM bob.bob_evaluate(NULL)'))
@@ -602,11 +602,15 @@ describe('§9 · the tenant is explicit, and no application role runs it', () =>
     })
   })
 
-  test('no role but the owner and superusers can execute any bob_evaluate* (functions and roles discovered)', async () => {
+  // ADR 0004 (Henry, 9 Dec): the timer runs bob_evaluate(uuid) as
+  // bob_evaluador, and that is the only exception. Nobody runs bob_evaluate_at,
+  // which moves the clock, nor any other bob_evaluate* function.
+  test('only bob_evaluador can execute bob_evaluate(uuid), and nobody any other bob_evaluate* (functions and roles discovered)', async () => {
     // Every role that is not a superuser, not a pg_ built-in and does not own
     // the function, PUBLIC included through has_function_privilege.
     const { rows } = await db.query(`
       SELECT p.oid::regprocedure::text AS fn, p.prosecdef,
+             p.oid = 'bob.bob_evaluate(uuid)'::regprocedure AS timer_runs_it,
              coalesce(array_agg(r.rolname::text ORDER BY r.rolname)
                FILTER (WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')), '{}'::text[]) AS who,
              count(r.oid)::int AS roles
@@ -618,7 +622,10 @@ describe('§9 · the tenant is explicit, and no application role runs it', () =>
        GROUP BY p.oid, p.prosecdef`)
     assert.ok(rows.length >= 2, `found ${rows.length}`)
     assert.ok(rows.every((r) => r.roles >= 6), `too few roles discovered: ${rows.map((r) => r.roles)}`)
-    assert.deepEqual(rows.filter((r) => r.who.length).map((r) => `${r.fn}: ${r.who}`), [])
+    const expected = (r) => (r.timer_runs_it ? ['bob_evaluador'] : [])
+    assert.ok(rows.some((r) => r.timer_runs_it), 'bob.bob_evaluate(uuid) not found')
+    assert.deepEqual(rows.filter((r) => r.who.join() !== expected(r).join())
+      .map((r) => `${r.fn}: ${r.who}`), [])
     assert.ok(rows.every((r) => r.prosecdef), 'not a definer')
   })
 
@@ -673,7 +680,7 @@ describe('Review of 27 Nov · what a viewer can write', () => {
 
   test('R2 · no application role inserts or updates alert_log; a viewer cannot forge an escalation', async () => {
     const { rows } = await db.query(`
-      SELECT r || ' ' || p AS g FROM unnest(ARRAY['authenticated', 'bob_app', 'bob_feeder', 'bob_ai_ro', 'anon', 'service_role']) r,
+      SELECT r || ' ' || p AS g FROM unnest(ARRAY['authenticated', 'bob_app', 'bob_feeder', 'bob_ai_ro', 'bob_evaluador', 'anon', 'service_role']) r,
              unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) p
        WHERE has_table_privilege(r, 'bob.alert_log', p) ORDER BY 1`)
     assert.deepEqual(rows.map((r) => r.g), [])
@@ -816,7 +823,7 @@ describe('Review of 8ab846e · triggers and references, and bounds that move', (
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'bob',
              pg_roles r, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) p
        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
-         AND r.rolname IN ('anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro')
+         AND r.rolname IN ('anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro', 'bob_evaluador')
        ORDER BY 1`)).rows.map((r) => r.g)
     await inTx(async () => {
       await db.query('GRANT TRUNCATE, TRIGGER ON bob.alert_log TO authenticated')

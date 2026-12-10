@@ -1,0 +1,1 @@
+- feat(db+caja): `bob_evaluador`, el cuarto rol (ADR 0004), solo ejecuta `bob.bob_evaluate(uuid)`; `scripts/caja/evaluar-bob.sh` y el timer de systemd lo corren cada 60 s con la organización de `BOB_ORG_ID`.

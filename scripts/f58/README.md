@@ -122,7 +122,7 @@ SELECT c.relname, coalesce(r.rolname, 'PUBLIC') AS rol, a.privilege_type
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'bob',
        aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
  WHERE a.privilege_type NOT IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
-   AND (a.grantee = 0 OR r.rolname IN ('anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro'));
+   AND (a.grantee = 0 OR r.rolname IN ('anon', 'authenticated', 'service_role', 'bob_app', 'bob_feeder', 'bob_ai_ro', 'bob_evaluador'));
 ```
 
 ## Si falla

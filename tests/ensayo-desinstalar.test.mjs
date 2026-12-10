@@ -273,6 +273,8 @@ describe('the install it undoes is the box\'s', () => {
     const d = diff(foto0, fotoInstalada)
     assert.ok(d.solo_despues.some((l) => l.startsWith('schema | bob |')), 'schema bob')
     assert.ok(d.solo_despues.some((l) => l.startsWith('role | bob_migrador |')), 'bob_migrador')
+    // ADR 0004: the timer's role, which the alta creates on a box (alta-ci.sql here).
+    assert.ok(d.solo_despues.some((l) => l.startsWith('role | bob_evaluador |')), 'bob_evaluador')
     assert.ok(d.solo_despues.some((l) => l.startsWith('schema | supabase_migrations |')), 'the CLI history')
     for (const l of foto0.filter((l) => /opsrun|bzzz_|auth\.users/.test(l))) assert.ok(fotoInstalada.includes(l), l)
   })
@@ -485,7 +487,7 @@ describe('the dry run', () => {
     for (const p of [/contenedor bob-web/, /etiqueta bob-web:482a03ff0000/, new RegExp(`imagen ${IMG_WEB}`), new RegExp(`imagen ${IMG_ANTES}`),
       /opt\/bob\/secrets\/migrador\.env/, /root\/bob-install\/postgres\.env/, /borra +esquema: bob \(con todo lo que tiene\)/,
       /cascada +tabla: bob\.organizations/, /borra +función en public: bob_grant_projection\(regclass\)/,
-      /borra +historia del CLI: supabase_migrations/, /borra +rol: bob_migrador/, /borra +permiso en el esquema auth: USAGE de bob_migrador/,
+      /borra +historia del CLI: supabase_migrations/, /borra +rol: bob_migrador/, /borra +rol: bob_evaluador/, /borra +permiso en el esquema auth: USAGE de bob_migrador/,
       /\(info\) +permiso en el esquema public: USAGE de supabase_auth_admin: SE QUEDA/, /borra +privilegio por defecto: TRUNCATE de anon y authenticated .*\(también en las que Bzzz cree después: ahí deshace F-44/,
       /== Cuenta: 1 contenedor\(es\), 2 imagen\(es\) con 1 etiqueta\(s\), \d+ fichero\(s\), \d+ cosa\(s\) en la base/,
       /hoy encuentra [1-9]\d* rastro\(s\) de BOb/, /Lo que se queda en Bzzz/, /BZZZ_HOST_BOB/]) {

@@ -1,0 +1,16 @@
+# bob-evaluar.timer — bob_evaluate every 60 s (ADR 0004; Henry, 9 Dec).
+# OnUnitActiveSec counts from the last start, so runs never overlap: a run that
+# is still going is not started again (and bob_evaluate takes a lock per
+# organization besides, F-55).
+
+[Unit]
+Description=BOb: bob_evaluate cada 60 s (ADR 0004)
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=1s
+Unit=bob-evaluar.service
+
+[Install]
+WantedBy=timers.target
