@@ -217,7 +217,7 @@ el servicio y sus dos pruebas, y Henry lo corre en la caja.
 1. **`bob.ai_org()`**, `STABLE`, `SECURITY DEFINER`, cuerpo `BEGIN ATOMIC`,
    `SET search_path = bob, pg_catalog`, dueño el de la migración, sin EXECUTE
    para nadie más que el dueño: la llaman las funciones definer de las vistas.
-   `bob.ai_tx_seal()`, en cambio, da EXECUTE a `bob_ai_ro`, que la usa para
+   `bob.ai_tx_seal()` es invoker, con el mismo `search_path`, y da EXECUTE a `bob_ai_ro`, que la usa para
    fijar el claim (§5). `ai_org()` devuelve el `org_id` solo si se cumplen tres
    cosas y, si no, NULL (sin filas, no un error que el modelo pueda leer):
    - `current_setting('request.jwt.claim', true)` está vacío o es NULL: si el
@@ -327,7 +327,9 @@ contra un sabotaje. La tabla de sabotajes va a `contract-amendments.md`.
 - **BI-3 · El rol queda como dice §6.** Después de la migración sigue NOLOGIN
   y CONNECTION LIMIT 0 (la cadena no toca roles). Después del paso de §6.3,
   `rolcanlogin` verdadero, `rolconnlimit = 4` y sin contraseña en `pg_authid`;
-  y en los dos casos sigue sin poder leer ninguna tabla base (los guards IR-1 de
+  y en los dos casos sigue sin poder leer ninguna tabla base. La segunda mitad
+  corre en un job de CI que ejecuta el paso de §6.3 después de la cadena, como
+  `postgres` (los guards IR-1 de
   `p5-roles.test.mjs` siguen en verde sin cambios).
 - **BI-4 · Toda `v_ai_*` lee el tenant de `bob.ai_org()`.** La vista lee una
   función definer, y esa función depende de `ai_org()`; descubierto en

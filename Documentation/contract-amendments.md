@@ -5659,7 +5659,7 @@ del 1 dic, que en Febor da `human`. No se avisa todavía.
 (capacidad `resolution`; actores `user`, `human` y `asa` presentes, `arep` no) y
 recargar la historia.
 
-## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-81 a F-84 van a Federico]**
+## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-82 y F-83 van a Federico]**
 
 Dos specs nuevas, solo documentos, sobre las ADR 0002 y 0003 (PR #100):
 `docs/bobee-inference.md` y `docs/slice-4-sentiment-producer.md`. No se
@@ -5671,8 +5671,8 @@ abiertas el 9 dic (el más alto en las ramas es F-72).
   y acepta un claim fijado con `set_config(…, false)` en una transacción
   anterior. La prueba de base que pide la ADR 0003 no puede pasar sin un cambio
   en la base. Propuesta: `bob.ai_org()` (solo el plural, singular vacío y un
-  sello de la transacción en curso) en la migración que da LOGIN a
-  `bob_ai_ro`. `docs/bobee-inference.md` §6.
+  sello de la transacción en curso) en una migración del PR que trae el servicio; el LOGIN
+  de `bob_ai_ro` es un paso de aprovisionamiento aparte. `docs/bobee-inference.md` §6.
 - **F-81 · Un relay en su propio contenedor sería un segundo lector de
   `feeder.env`** (P5 §4). Propuesta: el relay corre dentro de `bob-feeder`.
   `docs/slice-4-sentiment-producer.md` §3.
