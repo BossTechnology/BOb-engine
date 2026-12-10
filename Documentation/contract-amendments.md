@@ -5718,3 +5718,13 @@ En el CI de este mismo PR, un commit por sabotaje:
 
 | Sabotage | Seen red |
 |---|---|
+| Sin fragmento (`009f604`) | el paso, run 48466480444: «this PR changes something and adds no new changes/*.md» |
+| Fragmento vacío (`078259d`) | el paso, run 48467157531: «changes/fragmentos-guard.md is empty» |
+| Dos fragmentos | el paso, run 48468075967: «this PR adds 2 new fragments» |
+
+El fragmento definitivo es `changes/fragmentos-guard.md`; el segundo se quitó en
+el commit siguiente, y con eso el paso pasa.
+
+**Fuera de este cambio.** El job de `install-approval.yml`
+(`pull_request_target`) sale con `startup_failure` en este PR y en otros PR
+abiertos de antes; no lo toca este guard.
