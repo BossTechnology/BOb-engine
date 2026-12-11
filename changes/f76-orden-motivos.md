@@ -1,0 +1,1 @@
+- fix(db): `bob_cell_rollup` ordena los motivos, los suyos y los de cada canal excluido, por el §3 paso 2 como el total de la fila, y no por posición (F-76).
