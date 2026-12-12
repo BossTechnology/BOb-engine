@@ -1,0 +1,1 @@
+- test(slice4): test 23, an auto-off period reads as classifier_down and never as abstained, identity of §5 closing; the fully-off bucket stays a todo (F-96).

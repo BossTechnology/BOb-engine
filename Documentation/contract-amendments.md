@@ -6316,3 +6316,38 @@ mismas columnas: bob-web la sigue leyendo sin cambios. El test
 `the per-actor rollup keeps the order every cell gives the reasons` falla contra
 `main` (`mix_not_declared` después de `capability_not_declared:coherence` en
 `response_quality/human`) y pasa con la migración.
+
+## BOB-41 · Prueba 23 del Slice 4
+
+La prueba 23 (`tests/slice4-sentiment.test.mjs`, «D55 · an auto-off period»)
+corre el alimentador de referencia con etiquetas ficticias: turnos del cliente
+con `orga.outcome = classifier_down` en un bucket mezclado, una abstención real
+en otro y un bucket totalmente apagado en un tercero. Afirma que el apagado se
+cuenta como `classifier_down` y nunca como `abstained`, y que
+`labelled + abstained + classifier_down + label_missing = customer_turns` cierra
+en cada bucket `observed`. La prueba 22 no entra (espera a Henry, F-91). No hay
+migración ni cambio de código.
+
+**Visto en rojo.** Sabotaje: el alimentador escribe `abstained` en lugar del
+`orga.outcome` que lee. La 23 cae (`classifier_down` esperado 2, leído 0). Con el
+alimentador restaurado pasa. Contra `main` pasa sin cambio de código.
+
+- **F-96 · Un periodo totalmente apagado solo se lee `not_observed`, no
+  `observed`.** Abierto, decide Henry. La spec del productor §4.4 dice que, con
+  la capacidad declarada y el apagado solo, la celda ORGA es `observed` con los
+  turnos en `classifier_down`. Con el alimentador de referencia, un bucket sellado
+  cuyos turnos del cliente son todos `classifier_down` queda en `not_observed`,
+  motivo `no_liveness`, y `labelled = NULL`. Los conteos sí salen bien
+  (`classifier_down = 3`, `abstained = 0`, `label_missing = 0`,
+  `customer_turns = 3`). **Causa:** `rowsOf` en `feeder/reference-feeder.mjs` escribe
+  ceros observados en `proj_metric_counts` y `proj_durations`, nunca en
+  `proj_sentiment`, y `bob_cell_state` devuelve `not_observed` / `no_liveness`
+  cuando no hay fila en `proj_sentiment`. Con un solo turno etiquetado en el
+  bucket la celda es `observed` y la identidad cierra. **Dos salidas:** (a) el
+  alimentador escribe filas con cero en `proj_sentiment` en buckets sellados con
+  turnos del cliente en canales con `orga_conversation`; (b) la lectura cambia
+  (`bob_cell_state`, en su propia migración) para que los conteos de fallo cuenten
+  como evidencia de que el bucket se observó, o la spec acepta `not_observed` con
+  los conteos visibles. La prueba `23b` está marcada `todo` con la expectativa de
+  la spec (`observed`); no afirma `not_observed` como correcto y no pone el CI en
+  rojo.
