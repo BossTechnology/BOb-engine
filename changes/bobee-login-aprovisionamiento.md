@@ -1,0 +1,1 @@
+- feat(provision): el paso de LOGIN de `bob_ai_ro` fuera de la cadena (`PASSWORD NULL CONNECTION LIMIT 4`, se niega si lee una tabla base), la segunda mitad de BI-3 y su paso de CI (BOb-44).

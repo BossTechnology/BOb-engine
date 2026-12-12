@@ -6435,3 +6435,55 @@ archivo nuevo. Va después del paso de `tests/p5-roles.test.mjs`:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/bobee-inference.test.mjs
 ```
+
+## BOb-44 · T-2 · El paso de LOGIN de bob_ai_ro, fuera de la cadena (12 dic)
+
+La segunda mitad de BI-3 (`docs/bobee-inference.md` §6.3 y §8.1, BQ-7).
+
+**Lo que trae.**
+- `supabase/provision/bob-ai-ro-login.sql`, al lado de `bob.sql`: `ALTER ROLE
+  bob_ai_ro LOGIN PASSWORD NULL CONNECTION LIMIT 4`, que corre `postgres`
+  después de la cadena y fuera de ella. Antes comprueba que el rol existe y que
+  no lee ninguna tabla base en ningún esquema (descubiertas en `pg_class`, no
+  listadas); si lee alguna, se niega y no cambia nada. Un solo bloque `DO`, sin
+  `BEGIN`, `COMMIT`, `SET ROLE` ni metacomandos, como `bob.sql`. Correrlo otra
+  vez deja lo mismo. No lleva ningún secreto.
+- `tests/bobee-inference.test.mjs`: «BI-3 (second half)», que solo corre con
+  `BOB_AI_RO_LOGIN_APPLIED=1` y se salta en los demás jobs, donde la primera
+  mitad (NOLOGIN tras la cadena sola) sigue igual. Lee `pg_authid` (LOGIN,
+  límite 4, `rolpassword` NULL), que no haya tabla base legible y que toda
+  `v_ai_*` sí lo sea, y que el paso se niegue ante un `GRANT SELECT` sobre una
+  tabla base.
+- `.github/workflows/ci.yml`: un paso nuevo, el último de «Chain applies as
+  bob_migrador (O-3)». Es el job con la forma de una caja (Postgres 17, `bob`
+  de `bob_migrador`, `postgres` sin superusuario): corre el SQL como `postgres`
+  y luego esa mitad como `supabase_admin`, porque `pg_authid` es de superusuario.
+  Va el último para que ningún paso anterior vea el LOGIN. No cambia jobs,
+  permisos ni disparadores, así que la lista de checks requeridos no se mueve.
+
+**Construido apagado.** En la cadena el rol sigue NOLOGIN y ninguna migración da
+LOGIN (BI-3, primera mitad). Hasta que Henry corra este fichero en una caja,
+BObee no entra a la base.
+
+**Lo que tiene que poner la caja (Bzzz), no este repo.** La línea de `pg_hba`
+que admite a `bob_ai_ro` solo desde `bzzz-vecina-bob` (77.13), con un método
+que no sea `trust`, y que ninguna línea `trust` anterior lo cubra. Con
+`PASSWORD NULL` el rol no tiene contraseña en la base: un método `scram` o
+`md5` lo rechaza siempre, así que la caja autentica por otro medio (p. ej.
+certificado). Hasta que esa línea exista, el rol con LOGIN no puede entrar.
+
+**F-97 · §6.3 dice que Henry «fija la contraseña aparte» y la guarda en
+`/opt/bob/secrets/ai-ro.env`; §8.1 (BI-3) y BOb-44 dicen sin contraseña.**
+Este PR sigue a BOb-44 y a §8.1: `PASSWORD NULL`, y la prueba exige
+`rolpassword` NULL. Si Henry decide que el rol entra con contraseña, cambian
+el texto de §6.3, la línea de `pg_hba` de la caja y la aserción de
+`no_password`; el fichero de aprovisionamiento seguiría sin llevarla. Abierto
+para Henry; no bloquea el paso.
+
+**Vistos en rojo antes de confiar en ellos.**
+
+| Prueba | Rojo |
+|---|---|
+| LOGIN, sin contraseña, límite 4 | con `BOB_AI_RO_LOGIN_APPLIED=1` y sin el paso: `rolcanlogin false`, `rolconnlimit -1` |
+| ninguna tabla base, toda `v_ai_*` | sabotaje: `GRANT SELECT ON bob.proj_queue_snapshot TO bob_ai_ro` |
+| el paso se niega ante una tabla base legible | sabotaje: el fichero sin la comprobación da LOGIN y la prueba queda en rojo |
