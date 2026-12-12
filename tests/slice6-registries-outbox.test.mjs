@@ -29,6 +29,8 @@ const MIGRATIONS = join(REPO_ROOT, 'supabase/migrations')
 const AB1 = 'aaaaaaaa-3333-4000-8000-0000000000a1'   // webhook, mutative, no approval
 const AB3 = 'aaaaaaaa-3333-4000-8000-0000000000a3'   // synthetics, mutative, requires approval
 const AB5 = 'aaaaaaaa-3333-4000-8000-0000000000a5'   // agent, not mutative
+// Since Slice 8 (F-73) a mutative binding's intention waits for approval, so
+// what must be queued or drained here goes through AB5.
 const B_HOOK = 'bbbbbbbb-3333-4000-8000-000000000002' // tenant B's binding
 const EMAIL_A = 'aaaaaaaa-4444-4000-8000-000000000001'
 
@@ -89,14 +91,23 @@ const state = async (id, at = null) => (await db.query(
   `SELECT public.bob_autobotz_state(verify_state, verified_at, coalesce($2::timestamptz, now())) AS s
      FROM autobotz WHERE id = $1`, [id, at])).rows[0].s
 
+// Verify is the owner's since Slice 8 (§7.1, A12): no application role
+// executes it. Run `fn` as the owner, under the caller's claims, and restore
+// the role the transaction had.
+async function ownerDoes(fn) {
+  const { rows: [{ r }] } = await db.query('SELECT current_user AS r')
+  await db.query('RESET ROLE')
+  try { return await fn() } finally { await db.query(`SET LOCAL ROLE ${r}`) }
+}
+
 // Record a passing verification through Verify, under `org`'s claim. The claim
 // is set by a materialized CTE, so it is in place before Verify reads it; it is
 // LOCAL, so it lasts as long as the caller's transaction (or this statement).
 async function verifyOk(binding, org = TENANT_A) {
-  await db.query(`
+  await ownerDoes(() => db.query(`
     WITH c AS MATERIALIZED (SELECT set_config('request.jwt.claims', $2, true) AS x)
     SELECT public.bob_autobotz_record_verification($1, true, 'probe') FROM c`,
-  [binding, JSON.stringify({ org_id: org })])
+  [binding, JSON.stringify({ org_id: org })]))
 }
 
 // An alert, written as the owner: since the review of 27 Nov no application
@@ -259,11 +270,11 @@ describe('RS-33 · a failed verification raises an alert', () => {
   test('each failure is an alert; a success is not', async () => {
     await inTenantTx(async () => {
       assert.equal(await alerts(), 0)
-      await db.query(`SELECT public.bob_autobotz_record_verification($1, false, 'reference not found')`, [AB5])
+      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, false, 'reference not found')`, [AB5]))
       assert.equal(await alerts(), 1)
-      await db.query(`SELECT public.bob_autobotz_record_verification($1, false, 'still not found')`, [AB5])
+      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, false, 'still not found')`, [AB5]))
       assert.equal(await alerts(), 2)
-      await db.query(`SELECT public.bob_autobotz_record_verification($1, true, 'resolved')`, [AB5])
+      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, true, 'resolved')`, [AB5]))
       assert.equal(await alerts(), 2)
       assert.equal(await state(AB5), 'ok')
     })
@@ -366,11 +377,13 @@ describe('RS-30, RS-31 · only Verify writes a verdict, and only with the databa
 
   test('Verify stamps its own time, and cannot reach another tenant\'s binding', async () => {
     await inTenantTx(async () => {
-      await db.query(`SELECT public.bob_autobotz_record_verification($1, true, 'ok')`, [AB5])
+      // The tenant itself cannot (Slice 8, A12); the owner, under its claim, can.
+      assert.equal((await refusal(`SELECT public.bob_autobotz_record_verification($1, true, 'ok')`, [AB5]))?.code, '42501')
+      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, true, 'ok')`, [AB5]))
       const { rows: [r] } = await db.query(
         'SELECT verified_at >= now() AND verified_at <= clock_timestamp() AS stamped FROM autobotz WHERE id = $1', [AB5])
       assert.equal(r.stamped, true)
-      assert.equal((await refusal(`SELECT public.bob_autobotz_record_verification($1, true, 'x')`, [B_HOOK]))?.code, 'P0002')
+      assert.equal((await ownerDoes(() => refusal(`SELECT public.bob_autobotz_record_verification($1, true, 'x')`, [B_HOOK])))?.code, 'P0002')
       const { rows } = await db.query(`SELECT count(*)::int AS n FROM pg_proc
         WHERE proname = 'bob_autobotz_record_verification' AND pronargs <> 3`)
       assert.equal(rows[0].n, 0, 'Verify still takes a caller-supplied time')
@@ -555,12 +568,12 @@ describe('The outbox · limits apply when the intention is written', () => {
 
   test('the daily cap and the concurrency limit refuse the same way', async () => {
     await inAppTx(async () => {
-      await db.query('UPDATE autobotz SET invocation_cap_daily = 2 WHERE id = $1', [AB1])
-      const { rule, alert } = await actionFor(AB1)
+      await db.query('UPDATE autobotz SET invocation_cap_daily = 2 WHERE id = $1', [AB5])
+      const { rule, alert } = await actionFor(AB5)
       await intend(TENANT_A, rule, alert, 'd-1'); await intend(TENANT_A, rule, alert, 'd-2')
       suppressedAs(await written(`INSERT INTO outbound_queue (org_id, response_rule_id, alert_log_id, idempotency_key)
                                   VALUES ($1, $2, $3, 'd-3')`, [TENANT_A, rule, alert]), 'invocation_cap_daily')
-      await db.query('UPDATE autobotz SET invocation_cap_daily = NULL, rate_limit_per_hour = 50, concurrency_limit = 2 WHERE id = $1', [AB1])
+      await db.query('UPDATE autobotz SET invocation_cap_daily = NULL, rate_limit_per_hour = 50, concurrency_limit = 2 WHERE id = $1', [AB5])
       suppressedAs(await written(`INSERT INTO outbound_queue (org_id, response_rule_id, alert_log_id, idempotency_key)
                                   VALUES ($1, $2, $3, 'c-3')`, [TENANT_A, rule, alert]), 'concurrency_limit')
     })
@@ -617,7 +630,7 @@ describe('The outbox · approval, the causing alert, and what drains', () => {
       assert.equal(q.state, 'awaiting_approval')
       // The drain belongs to bob_app; as the owner, inside this transaction.
       await db.query('RESET ROLE')
-      const drained = await db.query('SELECT * FROM public.bob_outbox_drain(100)')
+      const drained = await db.query('SELECT * FROM bob.bob_outbox_drain(100)')
       assert.equal(drained.rows.filter((r) => r.id === q.id).length, 0)
       const moved = await refusal(`UPDATE outbound_queue SET state = 'drained' WHERE id = $1`, [q.id])
       assert.equal(moved?.code, '23514')
@@ -626,8 +639,8 @@ describe('The outbox · approval, the causing alert, and what drains', () => {
 
   test('an intention is written queued and moves only to drained, once', async () => {
     await inAppTx(async () => {
-      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = $1', [AB1])
-      const { rule, alert } = await actionFor(AB1)
+      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = $1', [AB5])
+      const { rule, alert } = await actionFor(AB5)
       const pre = await refusal(`INSERT INTO outbound_queue (org_id, response_rule_id, alert_log_id, idempotency_key, state)
                                  VALUES ($1, $2, $3, 'pre', 'drained')`, [TENANT_A, rule, alert])
       assert.equal(pre?.code, '23514')
@@ -716,15 +729,15 @@ describe('The outbox · the clock is the statement\'s, not the transaction\'s', 
   test('a long transaction cannot date its intentions at its own start', async () => {
     await inAppTx(async () => {
       await db.query('RESET ROLE')
-      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = $1', [AB1])
-      const { rule, alert } = await actionFor(AB1)
+      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = $1', [AB5])
+      const { rule, alert } = await actionFor(AB5)
       await db.query('SET LOCAL ROLE bob_app')
       await db.query('SELECT pg_sleep(0.05)')
       const { rows: [q] } = await intend(TENANT_A, rule, alert, 'clock-1')
       const { rows: [c] } = await db.query('SELECT $1::timestamptz > now() AS later', [q.created_at])
       assert.equal(c.later, true, 'the intention carries the transaction start')
       await db.query('SELECT pg_sleep(0.05)')
-      const { rows: [d] } = await db.query('SELECT * FROM public.bob_outbox_drain(100) WHERE id = $1', [q.id])
+      const { rows: [d] } = await db.query('SELECT * FROM bob.bob_outbox_drain(100) WHERE id = $1', [q.id])
       assert.ok(new Date(d.drained_at) > new Date(q.created_at), 'drained_at is not the statement\'s clock')
     })
   })
@@ -738,12 +751,12 @@ describe('The outbox · only a binding whose verification passed and is fresh ge
 
   test('never verified is refused, and so is a binding edited since it passed', async () => {
     await inTx(async () => {
-      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = $1', [AB1])
-      const { rule, alert } = await actionFor(AB1, TENANT_A, { verify: false })
+      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = $1', [AB5])
+      const { rule, alert } = await actionFor(AB5, TENANT_A, { verify: false })
       suppressedAs(await write(rule, alert, 'v-1'), 'binding_unverified')
-      await verifyOk(AB1)
+      await verifyOk(AB5)
       assert.deepEqual(await write(rule, alert, 'v-2'), { state: 'queued', suppressed_reason: null })
-      await db.query('UPDATE autobotz SET reference = $2 WHERE id = $1', [AB1, 'https://example.com/hook-2'])
+      await db.query('UPDATE autobotz SET reference = $2 WHERE id = $1', [AB5, 'https://example.com/hook-2'])
       suppressedAs(await write(rule, alert, 'v-3'), 'binding_unverified')
     })
   })
@@ -855,8 +868,8 @@ describe('The outbox drains to a stub, and the outcome is read back as a project
   test('two queued intentions drain, one awaiting approval does not, and proj_deliveries says so', async () => {
     const rules = []
     try {
-      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = ANY($1)', [[AB1, AB3]])
-      const go = await actionFor(AB1)
+      await db.query('UPDATE autobotz SET rate_limit_per_hour = 10 WHERE id = ANY($1)', [[AB5, AB3]])
+      const go = await actionFor(AB5)
       const wait = await actionFor(AB3)
       rules.push(go.rule, wait.rule)
       const { rows: [q1] } = await intend(TENANT_A, go.rule, go.alert, 'e2e-1')
@@ -893,7 +906,7 @@ describe('The outbox drains to a stub, and the outcome is read back as a project
       await db.query(`DELETE FROM proj_deliveries WHERE org_id = $1 AND provider = 'stub'`, [TENANT_A])
       await db.query('DELETE FROM outbound_queue WHERE response_rule_id = ANY($1)', [rules])
       await db.query('DELETE FROM response_rules WHERE id = ANY($1)', [rules])
-      await db.query('UPDATE autobotz SET rate_limit_per_hour = NULL WHERE id = ANY($1)', [[AB1, AB3]])
+      await db.query('UPDATE autobotz SET rate_limit_per_hour = NULL WHERE id = ANY($1)', [[AB5, AB3]])
     }
   })
 
