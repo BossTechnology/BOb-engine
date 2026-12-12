@@ -5768,8 +5768,22 @@ Tres hallazgos (F-88 y F-89 quedan libres):
 
 **Consumer checks.** Bob-New: el botón Verify deja de funcionar como tenant
 (verificar es del dueño). `deploy/caja`: el drenador llama a
-`bob.bob_outbox_drain`. Bzzz: su alta necesita el mismo REVOKE de
-`bob_autobotz_record_verification` que `alta-ci.sql`.
+`bob.bob_outbox_drain`; la versión de `public` lanza un error (23514) en cuanto
+hay en cola una intención que la transición rechaza, y no drena nada, así que
+un transmisor que siga en `public` deja de drenar también las válidas. Bzzz: su
+alta necesita el mismo REVOKE de `bob_autobotz_record_verification` que
+`alta-ci.sql`. Los dos del §10 que faltaban:
+
+- **F-73.** Los bindings de los fixtures de Bob-New que son mutativos y no
+  tienen `requires_approval` ahora escriben `awaiting_approval`, no `queued`.
+- **F-74.** Qué escribe Bob-New en las columnas legadas de `anomaly_rules`
+  (`rule_type`, `condition`, `keywords`, `freq_threshold`), antes de una
+  migración que las elimine. `enabled` tiene ahora DEFAULT false: una fila que
+  Bob-New cree sin `enabled` no se evalúa nunca.
+
+**Interino.** `public.bob_outbox_drain` falla cerrada y no tiene dueño de
+retiro propio: lo reemplaza el REVOKE del dueño, en la próxima firma de la
+cadena o en el alta (`docs/slice-8-anomalies-autobotz.md` §12).
 
 ## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-82 y F-83 van a Federico]**
 
