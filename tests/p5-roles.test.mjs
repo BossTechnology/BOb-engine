@@ -376,6 +376,13 @@ describe('P5 §6.3 · box-check.mjs exits 1 on an egress finding', () => {
         INSERT INTO bob.organizations VALUES ('${TENANT_A}', 'cliente-demo');
         INSERT INTO bob.users VALUES (gen_random_uuid(), '${TENANT_A}', true);
         INSERT INTO bob.member_refs_runs VALUES ('${TENANT_A}', now());
+        -- Slice 8 phase 1 (A8): the queued-intention warning reads the outbox.
+        CREATE TABLE bob.autobotz (id uuid PRIMARY KEY, org_id uuid NOT NULL, label text,
+          mutative boolean NOT NULL, enabled boolean NOT NULL, verify_state text, verified_at timestamptz);
+        CREATE TABLE bob.outbound_queue (id uuid PRIMARY KEY, org_id uuid NOT NULL, autobotz_id uuid NOT NULL,
+          state text NOT NULL, mutative boolean NOT NULL, created_at timestamptz NOT NULL);
+        CREATE FUNCTION public.bob_autobotz_state(text, timestamptz, timestamptz) RETURNS text
+          LANGUAGE sql AS 'SELECT $1';
         GRANT USAGE ON SCHEMA bob TO ${BOB_ROLES.join(', ')};
         CREATE FUNCTION bob.bob_evaluate(uuid) RETURNS void LANGUAGE sql SECURITY DEFINER AS '';
         REVOKE ALL ON FUNCTION bob.bob_evaluate(uuid) FROM PUBLIC;

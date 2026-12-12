@@ -17,7 +17,9 @@
 //     active user in bob.users: nobody could sign in (bob-web answers 403).
 // And it warns, without failing, when a tenant has no feeder staging run in
 // bob.member_refs_runs newer than --staging-max-age-hours (default 24; P5 Q6
-// (a)). A box just migrated has not run the feeder yet.
+// (a)). A box just migrated has not run the feeder yet. It also warns about any
+// outbox intention queued for more than an hour, with its binding and why the
+// drain leaves it (Slice 8 phase 1, A8).
 //
 // It writes nothing, sets no role and loads no fixture. It exits 0 when every
 // check is green and 1 otherwise. It never prints the connection string.
@@ -30,7 +32,7 @@
 import pg from 'pg'
 import {
   oneOrganizationFindings, bobRolesFindings, egressFindings, egressInstalled,
-  stagingRunWarnings, activeUserFindings, restoreCycleFindings,
+  stagingRunWarnings, activeUserFindings, restoreCycleFindings, queuedIntentionWarnings,
 } from './box-checks.mjs'
 
 function arg(name) {
@@ -72,6 +74,9 @@ try {
   const stagingWarnings = await stagingRunWarnings(client, { maxAgeHours })
   console.log(`${stagingWarnings.length ? 'WARN' : 'ok  '}  feeder staging run within ${maxAgeHours} h`)
   for (const w of stagingWarnings) console.log(`      ${w}`)
+  const queued = await queuedIntentionWarnings(client)
+  console.log(`${queued.length ? 'WARN' : 'ok  '}  no outbox intention queued for more than 1 h`)
+  for (const w of queued) console.log(`      ${w}`)
 } finally {
   await client.query('ROLLBACK').catch(() => {})
   await client.end()

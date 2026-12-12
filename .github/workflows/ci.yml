@@ -179,6 +179,14 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice5-thresholds.test.mjs
+      - name: Slice 8 phase 1 · named anomalies over the sealed observed cells, judged in the same bob_evaluate
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/slice8-anomalies.test.mjs
+      - name: Slice 8 phase 1 · only a non-mutative intention leaves the outbox, and verifying is the owner's (F-73)
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/slice8-outbox.test.mjs
       - name: Slice 7 · the drill-downs, the derived per-actor zero, the unattributed remainder, the bucket and its alerts, D-33 at option (a)
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres

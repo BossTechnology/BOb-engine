@@ -87,6 +87,20 @@ $$;
 REVOKE CREATE ON DATABASE postgres FROM bob_migrador;
 REVOKE bob_migrador FROM postgres GRANTED BY postgres;
 
+-- Slice 8 phase 1 (A12, F-86): verifying a binding is the owner's. The grants
+-- on public.bob_autobotz_record_verification were made by the install chain's
+-- owner, so only postgres can revoke them; bob_migrador cannot, and migration
+-- 20261211210500 stops there if they remain. Bzzz's alta needs the same
+-- statement in a PR of its own. Idempotent; skipped before the chain has it.
+DO $$
+BEGIN
+  IF to_regprocedure('public.bob_autobotz_record_verification(uuid,boolean,text)') IS NOT NULL THEN
+    REVOKE EXECUTE ON FUNCTION public.bob_autobotz_record_verification(uuid, boolean, text)
+      FROM PUBLIC, anon, authenticated, service_role, bob_app;
+  END IF;
+END
+$$;
+
 -- bob.sql, where #450 reads config/supabase/vecinas/bob.sql: after the two
 -- temporary permissions are revoked.
 \ir bob.sql
