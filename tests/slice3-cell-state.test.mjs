@@ -1138,6 +1138,40 @@ describe('the row total · bob_cell_row_total, over actor types', () => {
     assert.ok(pairs > 0, 'no total carried two reasons: the test is vacuous')
   })
 
+  // F-76: the per-actor rollup gathers reasons over channels and buckets, and
+  // must keep the same order: no pair the other way round from a cell that
+  // lists both, in the rollup's reasons and in each excluded channel's.
+  test('the per-actor rollup keeps the order every cell gives the reasons', async () => {
+    const H3 = { from: '2026-11-18T12:00:00Z', to: '2026-11-18T15:00:00Z' }
+    let pairs = 0
+    for (const [chans, frame] of [[A_CHANNELS, AFTERNOON], [A_CHANNELS, H3], [[WEBSITE], DAY],
+      [[VOICE, WEBSITE, APP], AFTERNOON], [[WEBSITE], EVENING]]) {
+      const list = await cells(TENANT_A, chans, frame)
+      const before = new Set()
+      for (const c of list) {
+        for (let i = 0; i < c.reasons.length; i++) {
+          for (let j = i + 1; j < c.reasons.length; j++) {
+            before.add(`${c.metric}|${c.actor_type}|${c.reasons[i]}|${c.reasons[j]}`)
+          }
+        }
+      }
+      const check = (r, reasons, where) => {
+        for (let i = 0; i < reasons.length; i++) {
+          for (let j = i + 1; j < reasons.length; j++) {
+            pairs++
+            assert.ok(!before.has(`${r.metric}|${r.actor_type}|${reasons[j]}|${reasons[i]}`),
+              `${where}: ${reasons[j]} comes after ${reasons[i]}, against the cells`)
+          }
+        }
+      }
+      for (const r of await rollup(TENANT_A, chans, frame)) {
+        check(r, r.reasons, `${r.metric}/${r.actor_type}`)
+        for (const e of r.coverage.excluded) check(r, e.reasons, `${r.metric}/${r.actor_type} on ${e.channel_id}`)
+      }
+    }
+    assert.ok(pairs > 0, 'no rollup carried two reasons: the test is vacuous')
+  })
+
   test('it agrees with the per-actor rollup', async () => {
     const totals = await rowTotal(TENANT_A, A_CHANNELS, AFTERNOON)
     const actors = Map.groupBy(await rollup(TENANT_A, A_CHANNELS, AFTERNOON), (r) => r.metric)
