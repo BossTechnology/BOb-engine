@@ -6435,3 +6435,66 @@ archivo nuevo. Va después del paso de `tests/p5-roles.test.mjs`:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/bobee-inference.test.mjs
 ```
+
+## BOb-46 · T-6 · La vista de las dos llaves: bob.v_feeder_orga_channels (12 dic)
+
+**Qué.** Spec del productor (`docs/slice-4-sentiment-producer.md`) §4.3, SQ-4.
+La migración `20261212100200_slice4_feeder_orga_channels.sql` crea
+`bob.v_feeder_orga_channels` (`org_id`, `channel_id`): los canales que
+declaran `orga_conversation` en `bob.channel_capabilities`. Es la segunda
+llave: el relay envía los turnos de un canal solo si está encendido en
+`relay.conf` **y** aparece en la vista. El relay (T-8) no es de esta tarjeta.
+
+**Patrón de F-21**, el mismo de `v_feeder_channel_map`: vista definer
+(`security_invoker = false`), SELECT solo para `bob_feeder`, que sigue sin
+poder leer `bob.channel_capabilities`. REVOKE explícito a PUBLIC, `anon`,
+`authenticated`, `service_role`, `bob_app`, `bob_ai_ro` y `bob_evaluador`.
+Dos columnas y nada más: el relay no necesita más para decidir.
+
+**SP-11** (`tests/slice4-producer.test.mjs`), vista en rojo contra la cadena
+de `main` (0395733) sin la migración:
+
+| Prueba | Rojo |
+|---|---|
+| `bob_feeder` lee los canales `orga_conversation` de los dos tenants, y nada más | `relation "bob.v_feeder_orga_channels" does not exist` |
+| Si `bob_app` quita `orga_conversation`, el canal sale de la vista | `relation … does not exist` |
+| `bob_feeder` sigue sin leer `channel_capabilities` (F-21) | pasaba ya: es la línea base |
+| Es definer y ningún otro rol tiene privilegios sobre ella | `relation … does not exist` |
+| PUBLIC, `anon`, `authenticated`, `service_role`, `bob_app`, `bob_ai_ro` y `bob_evaluador` no la leen | `relation … does not exist` |
+
+Con la migración: 5/5, y `pnpm run test:tenancy` 77/0 (los guards de tenancy
+no exigen nada de la vista).
+
+**Enmienda a F-21, abierta para Henry: el alimentador lee tres vistas, no dos.**
+F-21 decía que `bob_feeder` lee dos vistas definer y nada más. Por SQ-4 y el
+§4.3 del productor pasa a leer tres: `v_feeder_channel_map`,
+`v_feeder_actor_map` y `v_feeder_orga_channels`. El guard de F-21 en
+`tests/slice2-schema.test.mjs` la descubría y fallaba
+(`bob_feeder reads configuration beyond its two views`, con
+`bob.v_feeder_orga_channels`). Cambios en ese archivo, y solo estos:
+
+- «Every other table and view refuses SELECT» añade `v_feeder_orga_channels` a
+  su lista de excepciones. Sigue descubriendo por `pg_class`: una cuarta vista
+  inventada (`bob.v_feeder_inventada`, definer con SELECT para `bob_feeder`)
+  da rojo con `'bob.v_feeder_inventada'`.
+- «No role but bob_feeder gains cross-tenant reach» añade la vista nueva a su
+  lista, y la exención exige además SELECT sobre `bob.channel_capabilities`,
+  la tabla de detrás. Solo endurece: la suite completa sigue en verde y ningún
+  rol existente cambia de resultado. Rojo visto: con
+  `GRANT SELECT ON bob.v_feeder_orga_channels TO bob_app` da `bob_app` con
+  `bob.v_feeder_orga_channels`.
+- El título del `describe` y el mensaje del guard dicen «three views».
+
+Lo que `bob_feeder` ve con la vista (solo `org_id` y `channel_id`, solo
+`orga_conversation`) lo cubre SP-11, no se duplica en slice2.
+
+**Pendiente de Henry: la línea de `.github/workflows/ci.yml`.**
+`tests/ci-coverage.test.mjs` queda en rojo hasta que el job `schema` corra el
+archivo nuevo. Va después del paso de `tests/slice4-sentiment.test.mjs`:
+
+```yaml
+      - name: Slice 4 · the sentiment producer, SP-11 the view of the two keys (SQ-4)
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/slice4-producer.test.mjs
+```
