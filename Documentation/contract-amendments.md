@@ -5826,6 +5826,45 @@ abiertas el 9 dic (el más alto en las ramas es F-72).
   0002 lo corrige: la capacidad la escribe `bob_app`. La spec del productor
   sigue a la ADR; la del Slice 4 no se reescribe.
 
+## BObee y el productor de sentimiento: specs decididas (12 dic) **[DECIDIDA · Henry, 12 dic: BQ-1 a BQ-8 y SQ-1 a SQ-10 con la opción recomendada; SQ-2, SQ-3 y SQ-10 esperan a Federico]**
+
+Las dos specs pasan de PROPUESTA a DECIDIDA y se construyen apagadas. Lo marcado
+**[PROPUESTA]** que BQ/SQ no cubren sigue abierto: el alias `canal-n`, el *long
+poll*, el contenedor `bob-presidio`, las cifras de los bancos de BObee (§7.2) y
+`label_lag` de 5 minutos. Se quitan las referencias a «PR #100 sin fusionar» (las
+ADR 0002 y 0003 ya están en `main`). Numeración desde F-90 (F-80 a F-89 ya usados).
+
+- **F-90 · El LOGIN de `bob_ai_ro` contradice la letra de la ADR 0003.** La ADR
+  dice «una migración en el mismo PR»; `bob_migrador` es `NOCREATEROLE` y P5 §4
+  pone el LOGIN al aprovisionar. Cuando una spec se aparta de una ADR firmada
+  hace falta otra ADR: `docs/adr/0008-login-bob-ai-ro-por-aprovisionamiento.md`,
+  en estado PROPUESTA, la firma Henry.
+- **F-91 · Nada en la base produce `sentiment_switch_off`.** No aparece en ninguna
+  migración ni test de `main`. Un canal sin `orga_conversation` sale hoy como
+  `capability_not_declared:orga_conversation`, y la base no distingue un
+  «apagado» de un «nunca declarado» sin un dato más. La prueba 22 del Slice 4
+  exige `sentiment_switch_off`. **ABIERTO · decide Henry:** (a) la 22 acepta
+  `capability_not_declared:orga_conversation` y se enmienda el texto de la ADR
+  0002 y del Slice 4 §9; o (b) se añade un dato que lo distinga, lo que pide una
+  migración y probablemente toca el contrato (Federico).
+- **F-92 · Pruebas fuera de `tests/` quedarían huérfanas.** Las specs ponían las
+  del servicio en `inferencia/test/` y las del relay en `feeder/relay/test/`;
+  `ci-coverage` solo descubre `tests/**`, así que no correrían en CI sin que
+  nadie lo notara (contra «discover, do not enumerate»). Las dos specs pasan a
+  `tests/`.
+- **F-93 · El `Dockerfile` raíz copia solo `feeder/`.** `inferencia/` necesita una
+  imagen propia. Además `feeder/relay/banco/` acabaría dentro de la imagen del
+  feeder: o se saca a un directorio aparte o se acepta y se mide en
+  `feeder-image.test`. `scripts/construir-imagen-bob.sh` es de Bzzz.
+- **F-94 · Bob-New conserva un BObee y un sentimiento viejos que contradicen las
+  ADR 0002 y 0003.** Llaman a un modelo desde la web, guardan el texto de la
+  conversación con el cliente de service role y clasifican texto fuera del
+  drone; `/api/ai` está en `PUBLIC_PATHS` fuera de la caja. **Pendiente de
+  comprobar** que la caja cierra esas rutas (`proxy.ts`); no está verificado.
+- **F-95 · P5 §4 no nombra los secretos nuevos.** Faltan `drone-inferencia.env`,
+  `drone-relay.env`, `inferencia.conf` y `relay.conf`, cada uno con un lector.
+  Va en el pedido a Federico (enmienda a D77 y P5 §5.2).
+
 ## Decisiones de los módulos de IA: D55, BObee, anomalías, temas, verdad de referencia (7 dic) **[las de contrato, PROPUESTA · la firma Federico]**
 
 **Por qué.** Henry firmó el 7 dic las decisiones que bloqueaban sentimiento,

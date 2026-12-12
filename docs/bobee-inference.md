@@ -1,10 +1,10 @@
-# BOb v1 · BObee · El servicio de inferencia en la caja — spec, para aprobar
+# BOb v1 · BObee · El servicio de inferencia en la caja — spec decidida
 
-**Estado: PROPUESTA (9 dic). Henry no la ha aprobado y no se construye nada.**
+**Estado: DECIDIDA (12 dic). Henry aceptó BQ-1 a BQ-8 como se recomiendan; se construye apagado.**
+Lo marcado **[PROPUESTA]** que BQ-1 a BQ-8 no cubren sigue abierto.
 La forma viene de la ADR 0003 (BObee: la inferencia vive en la caja y
 `bob_ai_ro` se enciende cuando un test lo prueba) y de la ADR 0002 (D55: el
-drone de IA), las dos firmadas por Henry el 7 dic en el PR #100, que todavía no
-está fusionado. Esta spec no cambia esas decisiones: las traduce a un servicio,
+drone de IA), las dos firmadas por Henry el 7 dic y ya en `main`. Esta spec no cambia esas decisiones: las traduce a un servicio,
 una migración y unas pruebas, y marca con **[PROPUESTA]** lo que las ADR no
 dicen. Lo que tiene que decidir Henry está en §1, cada pregunta con la opción
 recomendada.
@@ -39,7 +39,7 @@ SQL y el drone nunca toca Postgres.
   no haya corrido el paso de LOGIN de §6.3.
 
 **Insumos.**
-- ADR 0003 y ADR 0002 (rama `docs-decisiones-modulos-ia`, PR #100).
+- ADR 0003 y ADR 0002 (en `main`).
 - `docs/p5-application-layer.md` §3.1 (los tres roles), §3.3 (cómo cada rol
   pasa la RLS y la condición I-1 para dar LOGIN a `bob_ai_ro`), §3.4 (lo que
   ningún componente tiene), §4 (secretos, un lector por fichero) y §5.2 (redes,
@@ -339,7 +339,11 @@ contra un sabotaje. La tabla de sabotajes va a `contract-amendments.md`.
   `bob.ai_tx_seal()` viven en `bob` y tienen cuerpo `BEGIN ATOMIC`
   (`restoreCycleFindings`, F-47).
 
-### 8.2 En el servicio (`inferencia/test/`)
+### 8.2 En el servicio (`tests/bobee-service*.test.mjs`)
+
+Las pruebas del servicio van en `tests/`, no en `inferencia/test/`: el guard
+`ci-coverage` solo descubre `tests/**` y una prueba fuera de ahí no correría en
+CI sin que nadie lo notara (F-92).
 
 - **BS-1 · Dos tenants, una conexión (la prueba de integración de la ADR
   0003).** Con un pool de una sola conexión, un request de A y luego uno de B: el

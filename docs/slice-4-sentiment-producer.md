@@ -1,10 +1,10 @@
-# BOb v1 · Slice 4 · El productor de etiquetas de sentimiento — spec, para aprobar
+# BOb v1 · Slice 4 · El productor de etiquetas de sentimiento — spec decidida
 
-**Estado: PROPUESTA (9 dic). Henry no la ha aprobado y no se construye nada.**
+**Estado: DECIDIDA (12 dic). Henry aceptó SQ-1 a SQ-10 como se recomiendan; se construye apagado. SQ-2, SQ-3 y SQ-10 esperan a Federico.**
+Lo marcado **[PROPUESTA]** que SQ-1 a SQ-10 no cubren sigue abierto.
 Es el lado de D55 que `docs/slice-4-sentiment.md` §9 dejó abierto. La forma
 viene de la ADR 0002 (D55: el drone de IA es un VPS por cliente y la caja solo
-envía chat redactado), firmada por Henry el 7 dic en el PR #100, que todavía no
-está fusionado. Esa ADR aceptó D55-a, b, d y e como los recomendaba la spec del
+envía chat redactado), firmada por Henry el 7 dic y ya en `main`. Esa ADR aceptó D55-a, b, d y e como los recomendaba la spec del
 Slice 4, con un cambio en D55-e: **el relay vive en la caja**. Esta spec no
 cambia nada de eso: lo convierte en un componente, un interruptor, un banco y
 unas pruebas, y marca con **[PROPUESTA]** lo que la ADR no dice. Las decisiones
@@ -39,7 +39,7 @@ Postgres.
   relay encendido, apagado a mano y apagado solo.
 
 **Insumos.**
-- ADR 0002 (PR #100). Para lo que comparte con BObee (Presidio, drone, banco),
+- ADR 0002 (en `main`). Para lo que comparte con BObee (Presidio, drone, banco),
   ADR 0003 y `docs/bobee-inference.md`.
 - `docs/slice-4-sentiment.md`: §2 (la línea entre lo que espera a D55 y lo que
   no), §5 (los fallos de etiqueta y la identidad), §9 (D55-a a e y las pruebas
@@ -279,8 +279,9 @@ Cada una se escribe antes y se ve fallar contra la cadena sin su migración o
 contra un sabotaje. La tabla de sabotajes va a `contract-amendments.md`. Las 22
 y 23 son las que la spec del Slice 4 dejó para después de firmar D55, y se
 quedan en `tests/slice4-sentiment.test.mjs`. Las demás van en
-`tests/slice4-producer.test.mjs` (base) y en `feeder/relay/test/` (relay, con
-un drone y un `bzzz-vecinos` de prueba).
+`tests/slice4-producer.test.mjs` (base) y en `tests/relay-sentimiento*.test.mjs`
+(relay, con un drone y un `bzzz-vecinos` de prueba). Todas van en `tests/`, no en
+`feeder/relay/test/`: el guard `ci-coverage` solo descubre `tests/**` (F-92).
 
 **Las dos del Slice 4**
 - **22.** Con la capacidad quitada a un canal, su celda ORGA es
