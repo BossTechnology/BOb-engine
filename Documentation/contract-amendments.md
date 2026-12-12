@@ -6458,3 +6458,106 @@ archivo nuevo. Va después del paso de `tests/p5-roles.test.mjs`:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/bobee-inference.test.mjs
 ```
+
+## BOb-45 · T-3 · El núcleo del servicio de inferencia de BObee (12 dic)
+
+Construye el núcleo del servicio que `docs/bobee-inference.md` §3, §4 y §5
+piden (BQ-3), apagado: sin `encendido` el interruptor está apagado para toda
+organización, y nada aquí da LOGIN a `bob_ai_ro`. GoTrue, Presidio y el drone
+entran por puertos con falsos de prueba: no se llama a ningún modelo ni a
+ningún Presidio real, no se abre red y no hay llaves. Los bordes (BS-4, BS-5,
+BS-6, BS-9: Presidio, drone, GoTrue, interruptor y banco) son de T-4.
+
+- `inferencia/catalogo.mjs`: las cuatro consultas de §4.2 (`canales`,
+  `estado_metrica`, `celdas_por_estado`, `resumen_hoy`) sobre
+  `bob.v_ai_cell_state`, textos constantes con `$1…$n`, y las listas cerradas
+  `metric`, `actor_type` y `state`.
+- `inferencia/plan.mjs`: `validarPlan`, estricto. El id en el catálogo, cada
+  parámetro en su lista, ninguna clave de más ni heredada, y `canal` como un
+  alias de esta respuesta. Rechazo con un código, sin segundo intento.
+- `inferencia/consulta.mjs`: `BEGIN READ ONLY`, `statement_timeout`, el
+  singular vacío, el plural local con `bob.ai_tx_seal()`, la lectura de vuelta,
+  la consulta y `COMMIT`. Ante cualquier fallo, `ROLLBACK` y la conexión se
+  descarta del pool (`release(true)`).
+- `inferencia/servicio.mjs`: los siete pasos de §2, los límites de §3 (500
+  caracteres, 2 s, 500 filas) y un registro por pregunta sin texto.
+- `tests/bobee-service.test.mjs` con sus falsos en `tests/helpers-inferencia/`:
+  BS-1 (con el sabotaje `false`), BS-2, BS-3, BS-7 y BS-8. El servicio se
+  conecta como un usuario de prueba miembro de `bob_ai_ro`, que el test crea y
+  borra.
+
+**F-80, lado del servicio: cerrado.** BS-1 pasa y su sabotaje se ve caer en la
+lectura de vuelta.
+
+**Seguimiento del APTO de T-1 (un claim que no es JSON hace lanzar a
+`bob.ai_org()`).** El servicio no puede escribir uno: el claim lo arma la base
+con `json_build_object` sobre un `uuid`, y un `org_id` del token que no es UUID
+termina en `no_autorizado` sin abrir conexión. Si uno estuviera ahí, la lectura
+de vuelta lo rechaza antes de la consulta, la respuesta es el texto fijo «BObee
+no está disponible.» y el registro lleva solo el código `claim`: ni el modelo ni
+el usuario ven el error de Postgres. Las dos cosas tienen su prueba en BS-1.
+
+**Desvíos de la letra de la spec, dichos por su nombre.**
+
+- **Dos transacciones por pregunta, no una.** `canales` tiene que correr antes
+  de que el drone elija (sus alias van en el catálogo que ve el modelo), y la
+  consulta del plan después. Tener una transacción abierta durante la llamada
+  al drone no tiene sentido, así que cada una es su propia transacción sellada,
+  con su lectura de vuelta, en la conexión que el pool dé.
+- **El sabotaje de BS-1 se salta el `set_config` en el primer llamado de otro
+  tenant**, no en el segundo llamado a secas: una pregunta corre dos
+  transacciones, y saltarlo en la segunda del mismo request abortaría a A por el
+  sello, no a B por el tenant.
+- **`statement_timeout` con `set_config(…, true)` y un parámetro**, no con
+  `SET LOCAL … = '2s'`: es el mismo ajuste local, sin texto armado. 2 s es el
+  valor por defecto (`TIMEOUT_MS`) y tiene su prueba; el resto de la suite usa
+  60 s (F-98).
+- **`estado_metrica` exige `actor_type`**, como dice §4.2, así que las métricas
+  de canal (`orga`, `meca`, `health_*`), que llevan `actor_type` NULL, solo se
+  ven en `celdas_por_estado` y `resumen_hoy`. No se cambia el catálogo aquí:
+  queda anotado para quien lo haga crecer.
+- **La lista `metric` es la de la vista**, las 18 métricas que da
+  `bob.v_ai_cell_state` (sin `available` ni `handled`, que no son celdas de
+  canal), y BS-3 la compara con lo que la vista devuelve, no con
+  `bob.cell_catalog` entero. `state` se compara con la tabla de Slice 3 §2,
+  leída del documento, y cada estado tiene que aparecer en alguna función de
+  `bob`; `actor_type`, con el CHECK de `bob.cell_catalog`.
+
+**Hallazgo.**
+
+- **F-98 · `bob.v_ai_cell_state` puede pasar de los 2 s de §3.** La vista
+  calcula el día entero del tenant en cada lectura (`bob_cell_state` sobre
+  todos sus canales, todas las métricas y todos los buckets de hoy), y el
+  filtro de la consulta se aplica después. Con el fixture de dos tenants, en la
+  base local, `SELECT count(*)` como `bob_ai_ro` tardó de 0,7 s a 12 s (14 364
+  celdas para A) según la carga de la máquina. En una caja con más canales y al
+  final del día crece. Con 2 s, BObee contestaría «no disponible» a ratos. No se
+  cambia aquí (la vista es una migración y esta tarjeta no toca `supabase/**`);
+  queda para decidir antes de encender: medir en una caja, subir el límite o
+  darle a la vista una ventana más corta.
+
+**Pruebas vistas en rojo.** Primero sin `inferencia/` (todas caen con
+`ERR_MODULE_NOT_FOUND`), y después con un sabotaje por prueba sobre el código
+terminado:
+
+| Prueba | Sabotaje | Qué cae |
+|---|---|---|
+| BS-1 | el servicio no lee de vuelta el claim | el sabotaje `false`: B contesta en vez de abortar; y la de la transacción: `no read-back` |
+| BS-1 | el sabotaje `false` de la spec, con la lectura de vuelta | B aborta con `claim`, ninguna consulta del catálogo corre y la conexión se descarta (la prueba pasa: es lo que comprueba) |
+| BS-2 | el validador acepta cualquier valor y claves de más | 7 de los 14 planes malos corren |
+| BS-3 | `canales` lee `bob.channels` | `reads bob.channels` y la corrida como `bob_ai_ro` |
+| BS-3 | una interpolación en `estado_metrica` | `a template interpolation` |
+| BS-3 | `available` en `METRICS` | la lista no coincide con la de la vista |
+| BS-7 | el tenant sale de `cuerpo.org_id` | contesta con los canales de B |
+| BS-8 | el registro lleva la pregunta y la respuesta | las tres pruebas caen |
+
+**Pendiente de Henry: la línea de `.github/workflows/ci.yml`.**
+`tests/ci-coverage.test.mjs` queda en rojo hasta que el job `schema` corra el
+archivo nuevo. Va después del paso de `tests/bobee-inference.test.mjs`:
+
+```yaml
+      - name: BObee service core · BS-1, BS-2, BS-3, BS-7, BS-8
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/bobee-service.test.mjs
+```
