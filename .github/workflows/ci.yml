@@ -203,6 +203,8 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/demo-semilla.test.mjs
+      - name: Presidio recognizers, Colombian set (BOb-40)
+        run: node --test --test-concurrency=1 tests/presidio-recognizers.test.mjs
       # The path is named: the bare command also runs supabase/tests/fixtures/*.sql,
       # which are fixtures, not pgTAP, and fails on them.
       - name: pgTAP · supabase test db over supabase/tests/database
