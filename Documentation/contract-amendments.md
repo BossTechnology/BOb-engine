@@ -6383,6 +6383,26 @@ contrato de `bob`. Tres hallazgos para quien construya el contenedor:
   el umbral con contexto. En el juego actual: cédula 3 de 4, ninguna redacción
   de más. El banco decide si basta.
 
+Medición con contenedor (12 dic, `presidio-analyzer` 2.2.362, spaCy 3.8.11,
+`es_core_news_md` 3.8.0; el detalle está en `presidio/README.md`). Tres hallazgos más:
+
+- **La primera versión no arrancaba.** Presidio valida el registro sin claves
+  de más, y `load_predefined_recognizers` no es una de ellas: el analizador se
+  negaba a cargar el archivo. Se quitó la clave, porque un registro leído de
+  configuración ya carga solo lo que lista. Ahora el test rechaza cualquier
+  clave que Presidio no acepte.
+- **La imagen ignora el archivo único si no se vacían dos variables.**
+  `NLP_CONF_FILE` y `RECOGNIZER_REGISTRY_CONF_FILE` vienen definidas en la
+  imagen y le ganan a `nlp_configuration` y `recognizer_registry`. La imagen de
+  `bob-presidio` tiene que dejarlas vacías o apuntarlas a este archivo.
+- **Los nombres son el punto débil: 2 de 6.** El modelo ve «Cliente Demo»
+  como entidad, pero la etiqueta `MISC`, y `MISC` se ignora para no redactar
+  marcas ni productos. El resto: teléfono 5/5, correo 3/3, cédula 3/4, NIT 2/2,
+  pasaporte 1/1, dirección 3/3, cuenta 2/2, tarjeta 1/1, ninguna redacción de
+  más. Un correo en `.invalid` no se detecta (Presidio exige un TLD real), así
+  que el juego usa `example.org`. Si basta, o si hace falta `es_core_news_lg` u
+  otro modelo para nombres, lo decide el banco.
+
 ## BOb-39 · T-1 · BObee en la base: bob.ai_org() y el sello (12 dic)
 
 Construye en la base lo que `docs/bobee-inference.md` §6.1, §6.2, §6.4 y §6.5
