@@ -6360,6 +6360,29 @@ en el catálogo, y un guard falla si queda una fila, antes o después de la
 corrida. Visto en rojo: con `proj_durations` fuera de la limpieza el guard falla
 (`proj_durations: 12`).
 
+## BOb-40 · Presidio compartido: reconocedores colombianos (12 dic)
+
+Se construye apagado (D55): `presidio/recognizers.yaml` es la configuración del
+analizador de `bob-presidio` (`docs/bobee-inference.md` §7.1,
+`docs/slice-4-sentiment-producer.md` §5) y nada la monta todavía. No cambia el
+contrato de `bob`. Tres hallazgos para quien construya el contenedor:
+
+- **La imagen oficial no trae el modelo en español.** `presidio-analyzer` viene
+  con el modelo en inglés; `es_core_news_md` hay que descargarlo. La imagen de
+  `bob-presidio` tendrá que traerlo dentro, porque el contenedor no tiene red de
+  salida y no puede bajarlo al arrancar. Sin verificar en el runner de CI; la
+  medición con contenedor queda como paso manual en `presidio/README.md`.
+- **Sin red solo se miden los patrones.** El test mide `PHONE_NUMBER`,
+  `CO_CEDULA`, `CO_NIT`, `CO_PASSPORT`, `CO_ADDRESS` y `CO_BANK_ACCOUNT` sobre el
+  juego ficticio, aproximando el realce por contexto. `PERSON` (NER),
+  `EMAIL_ADDRESS` y `CREDIT_CARD` quedan sin medir hasta el paso manual. Lo
+  reporta y no lo afirma (ADR 0002).
+- **Una cédula sin la palabra «cédula» no se redacta, y un monto con puntos
+  cerca de ella sí.** Los dígitos sueltos y los miles con puntos (`1.500.000`)
+  se confunden con cédula y cuenta; el patrón tiene puntuación baja y solo pasa
+  el umbral con contexto. En el juego actual: cédula 3 de 4, ninguna redacción
+  de más. El banco decide si basta.
+
 ## BOb-39 · T-1 · BObee en la base: bob.ai_org() y el sello (12 dic)
 
 Construye en la base lo que `docs/bobee-inference.md` §6.1, §6.2, §6.4 y §6.5
