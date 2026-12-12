@@ -36,8 +36,8 @@ recognizer_registry:
     - es
   # IGNORECASE | MULTILINE | DOTALL
   global_regex_flags: 26
-  # The defaults are English (US_SSN, UK_NHS and the rest). Only what is listed.
-  load_predefined_recognizers: false
+  # Only what is listed loads, so the English defaults (US_SSN, UK_NHS and the
+  # rest) stay out. Presidio refuses any other key here.
   recognizers:
     # Names come from the Spanish NER model; the registry needs it listed.
     - name: SpacyRecognizer
