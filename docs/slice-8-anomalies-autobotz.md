@@ -578,6 +578,7 @@ signs the new one, as with Slice 5.
 | The baseline is recomputed each pass | A materialized baseline | v1.1, if the box needs it |
 | Hour-of-week seasonality | `seasonality = 'hour_of_week'` | v1.1 |
 | The transmitter is the stub | BzzzBX or Bob-New `deploy/caja` | Outside this repository |
+| `public.bob_outbox_drain` fails closed: its single UPDATE raises 23514 as soon as one queued intention is refused by the transition, so it drains nothing (F-85) | The owner's REVOKE of EXECUTE from `bob_app` | The next signature of the chain, or the provisioning (`alta`) |
 
 ## 13 · Outside this spec
 

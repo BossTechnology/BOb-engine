@@ -1,0 +1,1 @@
+- docs(slice-8): seguimientos M-1 y M-2 del APTO de #108: `public.bob_outbox_drain` falla cerrada en la tabla de interinos del §12, y los consumer checks de F-73 y F-74 en «Slice 8 phase 1 · built».
