@@ -1,0 +1,1 @@
+- docs: las specs de BObee y del productor de sentimiento pasan a DECIDIDA (se construyen apagadas), ADR 0008 propuesta y hallazgos F-90 a F-95.
