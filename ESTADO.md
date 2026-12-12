@@ -3,9 +3,9 @@
 > Actualizar al cerrar cada sesión. Es lo primero que lee la siguiente.
 
 ## Tarea actual
-- **Orquestador (11 dic, BOB-24).** `main` en `701f3fd`; sin PRs abiertos (#100 a #105 fusionados el 10 dic). Henry dio el OK el 11 dic a dos agentes:
-  - **BOB-25 · Slice 8 fase 1** (rama `slice-8-anomalias`, Opus): spec decidida el 9 dic (A1–A12). Reservados: migraciones `20261211210000`–`20261211210900`, hallazgos F-85 a F-89, sin ADR nueva (aplica la 0004). No toca `bob_cell_rollup` ni `slice3`.
-  - **BOB-26 · F-76** (rama `f76-orden-motivos-rollup`, Sonnet): `bob_cell_rollup` ordena los motivos por el §3 paso 2. Reservada la migración `20261211200000`; fusiona antes que BOB-25 o renumera.
+- **Orquestador (11 dic, BOb-24).** `main` en `701f3fd`; sin PRs abiertos (#100 a #105 fusionados el 10 dic). Henry dio el OK el 11 dic a dos agentes:
+  - **BOb-25 · Slice 8 fase 1** (rama `slice-8-anomalias`, Opus): spec decidida el 9 dic (A1–A12). Reservados: migraciones `20261211210000`–`20261211210900`, hallazgos F-85 a F-89, sin ADR nueva (aplica la 0004). No toca `bob_cell_rollup` ni `slice3`.
+  - **BOb-26 · F-76** (rama `f76-orden-motivos-rollup`, Sonnet): `bob_cell_rollup` ordena los motivos por el §3 paso 2. Reservada la migración `20261211200000`; fusiona antes que BOb-25 o renumera.
   - Los dos dejan su relevo en su tarjeta, no aquí. Todo PR lo fusiona Henry.
 - Guard de los fragmentos (ADR 0007, rama `fragmentos-guard`, fusionado en `main` como #105 el 10 dic): `scripts/changes-fragment-check.mjs` exige en cada PR que cambia algo un `changes/*.md` nuevo, de una línea y no vacío; paso en el job «Contracts, schema and naming» (ya obligatorio) y `tests/changes-fragment.test.mjs`. En push a `main` dice que no comprueba y pasa; dependabot sin excepción. Visto fallar en local (mutaciones) y en el CI del propio PR (sin fragmento, vacío, dos). Falta: que Henry confirme las dos decisiones (push y dependabot) y fusione. Al fusionar, los PR abiertos sin fragmento (#100, #101) salen en rojo en su próximo CI hasta que lo añadan. Detalle en `Documentation/contract-amendments.md`, «ADR 0007 · the fragment guard».
 - Timer de `bob_evaluate` (ADR 0004; rama `anomalias-timer-bob-evaluate`, fusionado como #101 el 10 dic, después del #100). Decisiones de Henry del 9 dic: rol `bob_evaluador` (NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION, CONNECTION LIMIT 1) con USAGE en `bob` y EXECUTE en `bob.bob_evaluate(uuid)` y nada más; P5 §6.3 pasa a cuatro roles. Migración `20261209100000_evaluador_role.sql` (resto, no la cadena): crea el rol donde puede (CI, local) y en la caja, sin el rol del alta, falla cerrada. `scripts/caja/evaluar-bob.sh`, `bob-evaluar.service` (oneshot endurecido, credencial por `LoadCredential`) y `bob-evaluar.timer` (60 s). Guard `evaluadorFindings` en `scripts/box-checks.mjs`, que corre también `box-check` («four roles, no more»). Detalle y sabotajes en `Documentation/contract-amendments.md`, «bob_evaluador: el cuarto rol (ADR 0004)».
@@ -123,7 +123,7 @@
 - Nada.
 
 ## Siguiente paso
-- Orquestador: vigilar BOB-25 y BOB-26 (CI verde, CLEAN, APTO de otro agente sobre el head exacto) y pasarlos a Henry para fusionar. Pendiente de firma: la lista de exclusiones de fusión propuesta en BOB-24.
+- Orquestador: vigilar BOb-25 y BOb-26 (CI verde, CLEAN, APTO de otro agente sobre el head exacto) y pasarlos a Henry para fusionar. Pendiente de firma: la lista de exclusiones de fusión propuesta en BOb-24.
 - ADR 0004: #100 y #101 ya están en `main`. Falta abrir el PR de Bzzz para `bob.conf` y la credencial del timer; después el empaquetado en Bob-New. El job «Install signature» dirá que cambia lo que instala BOb: Henry firma al instalar.
 - Ensayo de Febor en model-01: Henry revisa el PR del guion de desinstalar, lo copia a `/root` y lo corre en seco en model-01 con el sha entero de `00f79b7`; si la cuenta cuadra, con `--ejecutar`; y después ensaya B3–B13 desde la base vacía. El job «Uninstall rehearsal on the box image (model-01)» falta en la lista de checks obligatorios de la rama protegida (lo pone Henry).
 - Slice 6 cerrado: PR #26 y PR #31 en `main`. Queda abierto para P5 si el outbox necesita un estado `claimed` (el stub marca `drained` antes del intento). Bob-New tiene que seguir el cambio de columnas de `response_rules` y llamar a Verify antes de la primera intención.
