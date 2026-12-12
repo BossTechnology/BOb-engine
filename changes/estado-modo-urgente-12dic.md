@@ -1,0 +1,1 @@
+- docs(estado): modo urgente de BOb-24, de sáb 12 dic 11:48 a mié 16 dic 22:00, con tope de 5 agentes por repo.
