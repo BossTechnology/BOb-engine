@@ -6167,3 +6167,14 @@ spec no fija orden, y el total, como el rollup, sigue por posición, primer buck
 y nombre. No se
 cambia aquí: es `CREATE OR REPLACE` de una función que bob-web ya lee, y va en
 su propia migración, con el mismo test de orden que tiene el total.
+
+**Cerrado** (migración `20261211200000_cell_rollup_reason_order.sql`). El rollup
+ordena ahora los motivos, los suyos y los de cada canal excluido, por el §3
+paso 2 (`telemetry_not_started`, `source_key_unset`, `mix_not_declared`,
+`capability_not_declared:*`, `idle_bound_not_declared`, `no_ground_truth`,
+`no_definition:*`), y fuera de esa lista por posición, primer bucket y nombre,
+igual que `bob_cell_row_total`. Es `CREATE OR REPLACE` con la misma firma y las
+mismas columnas: bob-web la sigue leyendo sin cambios. El test
+`the per-actor rollup keeps the order every cell gives the reasons` falla contra
+`main` (`mix_not_declared` después de `capability_not_declared:coherence` en
+`response_quality/human`) y pasa con la migración.
