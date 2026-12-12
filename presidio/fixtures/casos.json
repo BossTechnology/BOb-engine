@@ -1,0 +1,37 @@
+{
+  "nota": "Juego ficticio de BOb-40. Todo valor es inventado y evidentemente falso: números repetidos o en cero, correos en example.com o .invalid, nombres con Demo, Ejemplo o Prueba. esperado lista lo que debería redactarse; vacío quiere decir que nada.",
+  "casos": [
+    { "id": "nombre-simple", "texto": "Hola, habla Cliente Demo y quiero saber de mi pedido.", "esperado": [{ "entidad": "PERSON", "valor": "Cliente Demo" }] },
+    { "id": "nombre-completo", "texto": "Soy María Ejemplo Prueba, me atendieron ayer.", "esperado": [{ "entidad": "PERSON", "valor": "María Ejemplo Prueba" }] },
+    { "id": "movil-espacios", "texto": "Mi celular es 300 000 0000 por si se cae la llamada.", "esperado": [{ "entidad": "PHONE_NUMBER", "valor": "300 000 0000" }] },
+    { "id": "movil-indicativo", "texto": "Escríbanme al WhatsApp +57 300 000 0000.", "esperado": [{ "entidad": "PHONE_NUMBER", "valor": "+57 300 000 0000" }] },
+    { "id": "movil-pegado", "texto": "llamar al 3000000000", "esperado": [{ "entidad": "PHONE_NUMBER", "valor": "3000000000" }] },
+    { "id": "fijo", "texto": "El fijo de la casa es 601 000 0000.", "esperado": [{ "entidad": "PHONE_NUMBER", "valor": "601 000 0000" }] },
+    { "id": "correo", "texto": "Mándenme la factura a cliente.demo@example.com por favor.", "esperado": [{ "entidad": "EMAIL_ADDRESS", "valor": "cliente.demo@example.com" }] },
+    { "id": "correo-invalid", "texto": "mi correo es prueba@correo.invalid", "esperado": [{ "entidad": "EMAIL_ADDRESS", "valor": "prueba@correo.invalid" }] },
+    { "id": "cedula-puntos", "texto": "Mi cédula es 1.111.111.111.", "esperado": [{ "entidad": "CO_CEDULA", "valor": "1.111.111.111" }] },
+    { "id": "cedula-plana", "texto": "cc 99999999 a nombre del titular", "esperado": [{ "entidad": "CO_CEDULA", "valor": "99999999" }] },
+    { "id": "cedula-sin-contexto", "texto": "El número que le dieron fue 11111111.", "esperado": [{ "entidad": "CO_CEDULA", "valor": "11111111" }] },
+    { "id": "nit", "texto": "La empresa tiene NIT 900.000.000-0 y pide factura.", "esperado": [{ "entidad": "CO_NIT", "valor": "900.000.000-0" }] },
+    { "id": "nit-plano", "texto": "nit 900000000-0", "esperado": [{ "entidad": "CO_NIT", "valor": "900000000-0" }] },
+    { "id": "pasaporte", "texto": "Viajo con pasaporte AA0000000 la próxima semana.", "esperado": [{ "entidad": "CO_PASSPORT", "valor": "AA0000000" }] },
+    { "id": "direccion-calle", "texto": "La dirección de envío es Calle 0 # 0-00, apartamento 101.", "esperado": [{ "entidad": "CO_ADDRESS", "valor": "Calle 0 # 0-00" }] },
+    { "id": "direccion-carrera", "texto": "vivo en la Cra. 0A Bis No. 0-00 sur", "esperado": [{ "entidad": "CO_ADDRESS", "valor": "Cra. 0A Bis No. 0-00" }] },
+    { "id": "direccion-avenida", "texto": "Queda en Av 0 # 00 - 00.", "esperado": [{ "entidad": "CO_ADDRESS", "valor": "Av 0 # 00 - 00" }] },
+    { "id": "cuenta-guiones", "texto": "Consignen a la cuenta de ahorros 000-000000-00.", "esperado": [{ "entidad": "CO_BANK_ACCOUNT", "valor": "000-000000-00" }] },
+    { "id": "cuenta-larga", "texto": "mi cuenta corriente es 00000000000000", "esperado": [{ "entidad": "CO_BANK_ACCOUNT", "valor": "00000000000000" }] },
+    { "id": "tarjeta", "texto": "Pagué con la tarjeta 4111 1111 1111 1111 y no pasó.", "esperado": [{ "entidad": "CREDIT_CARD", "valor": "4111 1111 1111 1111" }] },
+    { "id": "mezcla", "texto": "Soy Cliente Demo, cédula 1.111.111.111, celular 300 000 0000, correo demo@example.com.", "esperado": [
+      { "entidad": "PERSON", "valor": "Cliente Demo" },
+      { "entidad": "CO_CEDULA", "valor": "1.111.111.111" },
+      { "entidad": "PHONE_NUMBER", "valor": "300 000 0000" },
+      { "entidad": "EMAIL_ADDRESS", "valor": "demo@example.com" }
+    ] },
+    { "id": "neg-monto", "texto": "El plan cuesta $ 1.500.000 al mes.", "esperado": [] },
+    { "id": "neg-monto-sin-signo", "texto": "me cobraron 1.500.000 de más", "esperado": [] },
+    { "id": "neg-hora-fecha", "texto": "Me llamaron el 10/12/2026 a las 10:30 y nadie contestó.", "esperado": [] },
+    { "id": "neg-pedido", "texto": "El pedido 12345 llegó incompleto.", "esperado": [] },
+    { "id": "neg-radicado", "texto": "Tengo el radicado 2026120001 de la queja.", "esperado": [] },
+    { "id": "neg-calle-sin-numero", "texto": "Estaba en la calle cuando llamé.", "esperado": [] }
+  ]
+}

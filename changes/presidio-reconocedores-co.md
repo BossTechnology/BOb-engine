@@ -1,0 +1,1 @@
+- feat(presidio): reconocedores colombianos del Presidio compartido (BOb-40): `presidio/recognizers.yaml` en español con `es_core_news_md`, cédula, NIT, pasaporte, teléfono, dirección y cuenta, y un juego ficticio que mide sin red lo que se redacta y no bloquea.
