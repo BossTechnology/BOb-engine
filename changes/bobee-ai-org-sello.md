@@ -1,0 +1,1 @@
+- feat(db): BObee en la base, `bob.ai_org()` y `bob.ai_tx_seal()` con el sello de la transacción, `bob_ai_cell_state` lee de `ai_org()`, BI-1 a BI-5 (primera mitad de BI-3) y el helper de R6 con sello (BOb-39).
