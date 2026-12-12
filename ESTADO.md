@@ -3,6 +3,7 @@
 > Actualizar al cerrar cada sesión. Es lo primero que lee la siguiente.
 
 ## Tarea actual
+- **Modo urgente (BOb-24; declarado por Henry el 12 dic).** Inicio: sáb 12 dic 2026, 11:48 (-05). Fin: mié 16 dic 2026, 22:00 (caduca solo). Tope: 5 agentes escribiendo por repo. Congelamiento de código propuesto: mar 15 dic, 22:00 (sin confirmar). Entrega, en palabras de Henry: todo BOb en la caja de Febor funcionando según el demo, con los datos de Febor; la instalación en la caja y sus datos son solo de Henry. Sin firmar. Detalle y plan por olas en BOb-24.
 - **Orquestador (11 dic, BOb-24).** `main` en `701f3fd`; sin PRs abiertos (#100 a #105 fusionados el 10 dic). Henry dio el OK el 11 dic a dos agentes:
   - **BOb-25 · Slice 8 fase 1** (rama `slice-8-anomalias`, Opus): spec decidida el 9 dic (A1–A12). Reservados: migraciones `20261211210000`–`20261211210900`, hallazgos F-85 a F-89, sin ADR nueva (aplica la 0004). No toca `bob_cell_rollup` ni `slice3`.
   - **BOb-26 · F-76** (rama `f76-orden-motivos-rollup`, Sonnet): `bob_cell_rollup` ordena los motivos por el §3 paso 2. Reservada la migración `20261211200000`; fusiona antes que BOb-25 o renumera.
