@@ -1,0 +1,1 @@
+- test(slice4): rewrap the header comment of the sentiment suite; no behaviour change.
