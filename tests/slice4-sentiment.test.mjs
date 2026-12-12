@@ -1,6 +1,6 @@
 // Slice 4 · sentiment, the part that does not wait for D55, against
-// docs/slice-4-sentiment.md §8 (tests 1 to 21). Tests 22 and 23 are D55's and
-// are not here. Each guard was seen failing before it was trusted: first against
+// docs/slice-4-sentiment.md §8 (tests 1 to 21) and test 23 of §9 (D55). Test 22
+// waits for a decision (F-91) and is not here. Each guard was seen failing before it was trusted: first against
 // the chain without the Slice 4 migrations, then by sabotage. The table is in
 // contract-amendments.md, "Slice 4 · built".
 //
@@ -12,8 +12,10 @@
 
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { MemoryTruthStore } from '../feeder/memory-truth-store.mjs'
+import { runFeeder } from '../feeder/reference-feeder.mjs'
 import {
-  connect, loadFixture, loadRoster, loadFeederWorld, loadSlice3World, loadBr3Rulings,
+  connect, connectAs, loadFixture, loadRoster, loadFeederWorld, loadSlice3World, loadBr3Rulings,
   TENANT_A, TENANT_B,
 } from './helpers/db.mjs'
 
@@ -668,6 +670,122 @@ describe('Security', () => {
       await db.query('INSERT INTO bob.sentiment_config (org_id) VALUES ($1)', [TENANT_A])
       const { rows: [r] } = await db.query('SELECT mechanical_weight FROM bob.sentiment_config WHERE org_id = $1', [TENANT_A])
       assert.equal(r.mechanical_weight, null)
+    })
+  })
+})
+
+// ── D55 · test 23 ───────────────────────────────────────────────────────────
+// A period switched off by itself (stale bench, different model version, the
+// drone or the provider not answering) reads as classifier_down and never as
+// abstained, and the §5 identity still closes. The reference feeder writes it
+// from fictitious labels: every customer turn of the period carries
+// orga.outcome = classifier_down (producer spec §4.4). The feeder commits (F-22),
+// so the window is cleared afterwards in every projection, and a leftover fails.
+describe('D55 · an auto-off period (test 23)', () => {
+  const SRC = 'tenant-a.whatsapp'
+  const WIN_FROM = '2026-11-25T10:00:00Z'
+  const WIN_TO = '2026-11-25T10:20:00Z'
+  const turn = (t, id) => ({ event_time: t, 'bzzz.tenant': 'tenant-a', source_key: SRC,
+    correlation_id: 'c-off', event_name: 'turn', attributes: { side: 'customer', turn_id: id } })
+  const label = (t, id, attributes) => ({ event_time: t, 'bzzz.tenant': 'tenant-a', source_key: SRC,
+    correlation_id: 'c-off', event_name: 'orga_label', attributes: { turn_id: id, ...attributes } })
+  // 10:00 bucket: mixed, two turns lost to the auto-off and one labelled.
+  // 10:05: working, one labelled and one genuinely abstained, so abstained is
+  // not trivially zero everywhere. 10:10: off by itself for the whole bucket.
+  const down = (t, id) => [turn(t, id), label(t.replace(/:30Z$/, ':40Z'), id, { 'orga.outcome': 'classifier_down' })]
+  const events = [
+    ...down('2026-11-25T10:00:30Z', 'o1'), ...down('2026-11-25T10:01:30Z', 'o2'),
+    turn('2026-11-25T10:02:30Z', 'o3'), label('2026-11-25T10:02:40Z', 'o3', { 'orga.state': 's1' }),
+    turn('2026-11-25T10:05:30Z', 'o4'), label('2026-11-25T10:05:40Z', 'o4', { 'orga.state': 's2' }),
+    turn('2026-11-25T10:06:30Z', 'o5'), label('2026-11-25T10:06:40Z', 'o5', { 'orga.outcome': 'abstained' }),
+    ...down('2026-11-25T10:10:30Z', 'o6'), ...down('2026-11-25T10:11:30Z', 'o7'), ...down('2026-11-25T10:12:30Z', 'o8'),
+  ]
+  let feeder
+  // Every bucketed projection the feeder can write to, found, not listed: the
+  // partitioned proj_* tables of `bob` with an org_id and a bucket_start.
+  const projections = async () => (await db.query(`
+    SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'bob' AND c.relkind = 'p' AND c.relname LIKE 'proj\\_%'
+       AND (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = c.oid AND NOT a.attisdropped
+              AND a.attname IN ('org_id', 'bucket_start')) = 2
+     ORDER BY 1`)).rows.map((r) => r.name)
+  const leftovers = async () => {
+    const out = {}
+    for (const t of await projections()) {
+      const { rows: [r] } = await db.query(
+        `SELECT count(*)::int AS n FROM bob.${t} WHERE org_id = $1 AND bucket_start >= $2 AND bucket_start < $3`,
+        [TENANT_A, WIN_FROM, WIN_TO])
+      if (r.n) out[t] = r.n
+    }
+    return out
+  }
+  const wipe = async () => {
+    for (const t of await projections()) {
+      await db.query(`DELETE FROM bob.${t} WHERE org_id = $1 AND bucket_start >= $2 AND bucket_start < $3`,
+        [TENANT_A, WIN_FROM, WIN_TO])
+    }
+  }
+
+  before(async () => {
+    assert.deepEqual(await leftovers(), {}, 'the window is not clean before the run')
+    await db.query('GRANT bob_feeder TO current_user')
+    feeder = await connectAs('bob_feeder')
+    await runFeeder(feeder, new MemoryTruthStore({ events, watermark: '2026-11-25T12:00:00Z' }),
+      { from: WIN_FROM, to: WIN_TO, orgIds: [TENANT_A] })
+  })
+  after(async () => {
+    try {
+      await wipe()
+      // The guard: a row left in any projection fails the run.
+      assert.deepEqual(await leftovers(), {}, 'the feeder run left rows behind')
+    } finally {
+      await feeder?.end()
+      await db.query('REVOKE bob_feeder FROM current_user')
+    }
+  })
+
+  const orgaRows = async () => (await panel([WHATSAPP], { from: WIN_FROM, to: WIN_TO }))
+    .filter((r) => r.source === 'orga')
+
+  test('23 · an auto-off period is classifier_down, never abstained, and labelled + failures = customer_turns', async () => {
+    await inTx(async () => {
+      const rows = await orgaRows()
+      const mixed = rows.find((r) => r.bucket_start === at(0))
+      assert.equal(mixed.state, 'observed')
+      assert.equal(mixed.classifier_down, 2)
+      assert.equal(mixed.abstained, 0, 'an off period is never read as abstained')
+      assert.equal(mixed.labelled, 1)
+      assert.equal(mixed.label_missing, 0)
+      assert.equal(mixed.customer_turns, 3)
+      assert.ok(!mixed.reasons.includes('accounting_gap'), JSON.stringify(mixed.reasons))
+
+      const on = rows.find((r) => r.bucket_start === at(1))
+      assert.equal(on.abstained, 1, 'a real abstention is still abstained')
+      assert.equal(on.classifier_down, 0)
+
+      for (const r of rows.filter((x) => x.state === 'observed')) {
+        assert.equal(r.labelled + r.abstained + r.classifier_down + r.label_missing, r.customer_turns,
+          `${r.bucket_start}: the §5 identity`)
+      }
+      // Whatever the cell reads, the three counts of a fully off bucket are
+      // right and nothing is counted as abstained.
+      const off = rows.find((r) => r.bucket_start === at(2))
+      assert.equal(off.classifier_down, 3)
+      assert.equal(off.abstained, 0)
+      assert.equal(off.customer_turns, 3)
+    })
+  })
+
+  // Open, F-96: producer spec §4.4 says a period off by itself is `observed`.
+  // The reference feeder writes no proj_sentiment row for a bucket with no
+  // labelled turn, so bob_cell_state returns not_observed / no_liveness. Which
+  // side moves is Henry's call. A todo: visible, and it does not turn CI red.
+  test('23b · a bucket off by itself for every turn reads observed (producer spec §4.4)', { todo: 'F-96, awaiting Henry' }, async () => {
+    await inTx(async () => {
+      const off = (await orgaRows()).find((r) => r.bucket_start === at(2))
+      assert.equal(off.state, 'observed')
+      assert.equal(off.labelled, 0)
+      assert.equal(off.labelled + off.abstained + off.classifier_down + off.label_missing, off.customer_turns)
     })
   })
 })
