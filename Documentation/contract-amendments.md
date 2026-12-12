@@ -6359,3 +6359,79 @@ la ventana en todas las proyecciones con `org_id` y `bucket_start`, descubiertas
 en el catálogo, y un guard falla si queda una fila, antes o después de la
 corrida. Visto en rojo: con `proj_durations` fuera de la limpieza el guard falla
 (`proj_durations: 12`).
+
+## BOb-39 · T-1 · BObee en la base: bob.ai_org() y el sello (12 dic)
+
+Construye en la base lo que `docs/bobee-inference.md` §6.1, §6.2, §6.4 y §6.5
+piden (BQ-2, F-80), apagado: nada aquí da LOGIN a `bob_ai_ro`. El paso de §6.3
+y la segunda mitad de BI-3 son de otra tarjeta; la ADR 0008 sigue en PROPUESTA.
+
+- `20261212100000_bobee_ai_org_seal.sql`: `bob.ai_tx_seal()` (invoker,
+  `BEGIN ATOMIC`, `search_path = bob, pg_catalog`, EXECUTE para `bob_ai_ro`) y
+  `bob.ai_org()` (definer, `BEGIN ATOMIC`, el mismo `search_path`, EXECUTE solo
+  para el dueño). `ai_org()` devuelve el `org_id` del claim plural solo si el
+  singular está vacío o sin fijar y `bob_tx` es el sello de esta transacción;
+  si no, NULL.
+- `20261212100100_bobee_ai_cell_state_ai_org.sql`: `CREATE OR REPLACE` de
+  `bob.bob_ai_cell_state()`, misma firma, columnas, dueño y permisos; el tenant
+  sale de `bob.ai_org()` y no de `auth.jwt()`.
+- `tests/bobee-inference.test.mjs`: BI-1 a, b y c; BI-2; la primera mitad de
+  BI-3; BI-4 con sus sabotajes; BI-5.
+- `tests/tenancy.test.mjs`, bloque R6: el helper fija el claim con el sello, en
+  la transacción (§6.5).
+
+**F-80, lado de la base: cerrado.** Queda el del servicio (BS-1), con
+`inferencia/`.
+
+**Desvíos de la letra de la spec, dichos por su nombre.**
+
+- **El sello usa la época, no el texto de `transaction_timestamp()`.**
+  `extract(epoch FROM transaction_timestamp())::text || '/' || pg_backend_pid()`.
+  El texto de un `timestamptz` cambia con `TimeZone` y `DateStyle`; la época
+  no. Sigue siendo la transacción en curso y el backend.
+- **Un `org_id` mal formado da NULL; un claim que no es JSON lanza error.** En
+  `BEGIN ATOMIC` no hay `EXCEPTION`, y `pg_input_is_valid` e `IS JSON` no
+  existen en Postgres 15 (CI). El `org_id` se valida con una expresión regular
+  antes del cast. Un claim que no es JSON también rompe `auth.jwt()`, y solo el
+  servicio lo escribe.
+- **BI-3, primera mitad: `rolconnlimit <= 0`, no `= 0`.** El límite 0 lo pone
+  `supabase/provision/alta-ci.sql`, que el job `schema` no corre: ahí el rol lo
+  hizo `supabase db reset` y queda en -1. Ninguno de los dos deja entrar sin
+  LOGIN. Se suma una lectura de todas las migraciones (descubiertas, no
+  listadas): ninguna da a `bob_ai_ro` LOGIN, contraseña ni límite.
+- **BI-4 pide además un cuerpo atómico.** Un cuerpo plpgsql no deja nada en
+  `pg_depend`, así que podría leer `auth.jwt()` sin que el guard lo viera. La
+  función definer detrás de cada `v_ai_*` debe tener `BEGIN ATOMIC`, depender
+  de `bob.ai_org()` y no de `auth.jwt()`; la vista tampoco puede leer
+  `auth.jwt()` directo.
+
+**Vistos en rojo antes de confiar en ellos.** Contra la cadena de `main`
+(b3cb62d), sin las dos migraciones, salvo donde se dice otro sabotaje.
+
+| Prueba | Rojo |
+|---|---|
+| BI-1 a (plural A sellado, singular B) | `function bob.ai_tx_seal() does not exist` |
+| BI-1 b (claim de A en la sesión) | devuelve las 12 420 filas de A |
+| BI-1 c (claim bien fijado) | `function bob.ai_tx_seal() does not exist` |
+| BI-2 (sello de otra transacción) | `function bob.ai_tx_seal() does not exist` |
+| BI-2 (claim sin `bob_tx`) | devuelve las filas de A |
+| BI-3 (LOGIN y límite) | sabotaje: `ALTER ROLE bob_ai_ro LOGIN CONNECTION LIMIT 4` en la base local |
+| BI-3 (ninguna migración da LOGIN) | sabotaje: una migración temporal con `ALTER ROLE bob_ai_ro LOGIN CONNECTION LIMIT 4` |
+| BI-3 (ninguna tabla base) | sabotaje: `GRANT SELECT ON bob.channels TO bob_ai_ro` |
+| BI-4 (sin hallazgos) | `bob_ai_cell_state() does not read bob.ai_org()` y `… reads auth.jwt()` |
+| BI-4 (sabotaje `v_ai_prueba`, definer que lee `auth.jwt()`) | el guard da los dos hallazgos de `v_ai_prueba` |
+| BI-4 (sabotaje `v_ai_prueba`, cuerpo plpgsql) | el guard da `has no atomic body` |
+| BI-5 (en `bob`, `BEGIN ATOMIC`, `search_path`) | las funciones no existen |
+| BI-5 (EXECUTE) | `function "bob.ai_org()" does not exist` |
+| R6, con el helper viejo y las migraciones | `returns nothing, so it proves nothing` |
+
+**Pendiente de Henry: la línea de `.github/workflows/ci.yml`.**
+`tests/ci-coverage.test.mjs` queda en rojo hasta que el job `schema` corra el
+archivo nuevo. Va después del paso de `tests/p5-roles.test.mjs`:
+
+```yaml
+      - name: BObee in the base · bob.ai_org() and the seal, BI-1, BI-2, BI-3 (first half), BI-4, BI-5
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/bobee-inference.test.mjs
+```

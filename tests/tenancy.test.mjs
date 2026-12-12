@@ -303,13 +303,16 @@ describe('R6 · BObee\'s views never cross a tenant boundary', () => {
     return rows
   }
 
+  // The claim as the service sets it (docs/bobee-inference.md §5): in one
+  // transaction, local, sealed with bob.ai_tx_seal(). bob.ai_org() reads
+  // nothing from a claim without this transaction's seal (§6.5).
   async function asAiRo(orgId, fn) {
     await db.query('BEGIN')
     try {
       await db.query('GRANT bob_ai_ro TO current_user')
       if (orgId) {
-        await db.query('SELECT set_config($1, $2, true)',
-          ['request.jwt.claims', JSON.stringify({ org_id: orgId })])
+        await db.query(`SELECT set_config('request.jwt.claims',
+          json_build_object('org_id', $1::text, 'bob_tx', bob.ai_tx_seal())::text, true)`, [orgId])
       }
       await db.query('SET LOCAL ROLE bob_ai_ro')
       return await fn()
