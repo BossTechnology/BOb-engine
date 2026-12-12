@@ -1,7 +1,8 @@
 // Slice 4 · sentiment, the part that does not wait for D55, against
 // docs/slice-4-sentiment.md §8 (tests 1 to 21) and test 23 of §9 (D55). Test 22
-// waits for a decision (F-91) and is not here. Each guard was seen failing before it was trusted: first against
-// the chain without the Slice 4 migrations, then by sabotage. The table is in
+// waits for a decision (F-91) and is not here. Each guard was seen failing
+// before it was trusted: first against the chain without the Slice 4
+// migrations, then by sabotage. The table is in
 // contract-amendments.md, "Slice 4 · built".
 //
 // The world is the two-tenant fixture, the roster, the feeder's world and the
