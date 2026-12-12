@@ -5686,6 +5686,91 @@ Para Federico, cuando Henry firme: los valores por defecto de §3.3 (3.5 / 5,
 14 días, 48 celdas) y una señal de vida de las detecciones por tenant, sin la
 cual un Flink conectado y callado se lee como ausente (§6).
 
+## Slice 8 phase 1 · built (11 dic)
+
+Construida sobre la spec de arriba, test primero. Seis migraciones:
+
+| Migración | Qué hace |
+|---|---|
+| `20261211210000_slice8_anomaly_rules` | Columnas de la regla con nombre, su CHECK, el trigger del catálogo, `bob_effective_anomaly_durations` y el CHECK de `response_rules` (una respuesta sobre una regla de anomalía no lleva `trigger_level`: dispara en el `deviation` de la regla). |
+| `20261211210100_slice8_anomaly_status` | `bob_anomaly_status`: lee `bob_cell_state` una sola vez y arma la línea base con un join; solo celdas `observed`, no provisionales y sin `actor_not_present`, y nunca la celda juzgada. |
+| `20261211210200_slice8_anomaly_state_and_alerts` | `bob.anomaly_evaluation_state`, y las columnas y CHECKs de `alert_log` para alertas de anomalía. |
+| `20261211210300_slice8_anomaly_evaluate` | `bob_anomaly_evaluation_input`, `bob_evaluate_anomalies_at` (mismo lock que la mitad de umbrales) y `bob_evaluate` reemplazado: las dos mitades en un solo instante y una sola transacción. |
+| `20261211210400_slice8_detections_read` | `bob_detections`: las detecciones de Flink, solo para leer, sin alertar. |
+| `20261211210500_slice8_outbox_non_mutative` | §7 y F-73: admisión, transición y `bob.bob_outbox_drain` dejan salir solo intenciones no mutativas de un binding habilitado y verificado; `bob_app` pierde UPDATE sobre `autobotz.mutative`; verificar pasa a ser del dueño. |
+
+**En rojo antes de verde.** `tests/slice8-anomalies.test.mjs` (pruebas 1–28 del §9
+y los guards del §8): 38 de 39 fallaron contra la cadena sin las migraciones; la
+que pasó es el guard de grants, que sin funciones nuevas no comprueba nada.
+`tests/slice8-outbox.test.mjs` (29–35, 32a–32e, §8.4, §8.5): las 16 originales
+fallaron sin `210500`; el aviso A8 y F-86 los vi fallar por sabotaje.
+
+**Sabotajes.** Cada uno aplicado sobre la cadena completa y revertido después:
+
+| Sabotaje | Cae |
+|---|---|
+| El drain ignora `mutative` | 31, 32 |
+| La transición ignora `mutative` | 31, 32, §8.4 |
+| `mutative` fuera de la tupla que invalida la verificación | 32b (era un hueco; añadí el caso) |
+| La admisión sin `b.mutative OR` | 29 |
+| La admisión conserva el `mutative` del escritor | 34 |
+| RS-32 sin `mutative` | 32c |
+| `bob_app` conserva UPDATE(`mutative`) | 32a, 32d |
+| `bob_app` conserva EXECUTE de `bob_autobotz_record_verification` | las dos 32e |
+| PUBLIC ejecuta `bob.bob_outbox_drain` | 35 |
+| Un grant de otro grantor en `mutative` o en verificar | el check de la migración (32d, 32e) |
+| La línea base toma toda celda, en cualquier estado | 5, 6, 7, 8, 10, 15 |
+| La celda juzgada dentro de su propia línea base | 5, 6, 7, 8, 10, 15 |
+| `bob_anomaly_status` lee `proj_detections` | guard de `pg_depend` |
+| `bob_evaluador` ejecuta `bob_evaluate_anomalies_at` | 21, guard de grants |
+| Sin `pg_advisory_xact_lock` en la mitad de anomalías | 22 |
+
+La 22 sobrevivió al principio: esperaba 300 ms fijos antes del commit de la
+primera pasada, y la lectura de la segunda (`bob_cell_state` es lenta) terminaba
+después, veía el estado ya escrito y no disparaba. Ahora la prueba espera en
+`pg_locks` a que la segunda pasada quede bloqueada y exige que sea en el lock
+advisory. Sin el lock, la segunda escribe su alerta y se bloquea en el upsert
+del estado: dos alertas.
+
+**Tests de Slice 6.** Con F-73 cerrado, AB1 (mutativo) queda en
+`awaiting_approval`. `tests/slice6-registries-outbox.test.mjs` verifica como
+dueño (`ownerDoes`), usa AB5 donde la intención debe quedar `queued` o drenar, y
+gana un caso: el tenant ya no puede verificar (42501). Slice 5 no cambió.
+
+**A11 · los valores del §3.3 no son default de columna.** `deviation`,
+`critical_deviation`, `baseline_days` y `min_baseline_n` no tienen DEFAULT: cada
+regla los declara. Los números de la spec (3.5 / 5, 14 días, 48 celdas) esperan
+a Federico; cuando los confirme se cargan como configuración, no se inventan.
+
+**Aviso A8.** `scripts/box-checks.mjs` gana `queuedIntentionWarnings` (intenciones
+`queued` de más de una hora, con el binding y el motivo) y `scripts/box-check.mjs`
+lo imprime como WARN.
+
+Tres hallazgos (F-88 y F-89 quedan libres):
+
+- **F-85 · `bob_migrador` no puede reemplazar `public.bob_outbox_drain`.** El
+  drenaje bueno vive en `bob.bob_outbox_drain`, solo para `bob_app`; la versión de
+  `public` falla cerrada por la transición. `outbox/stub-drainer.mjs` ya usa la
+  de `bob`.
+- **F-86 · el REVOKE de `bob_autobotz_record_verification` solo lo hace el
+  dueño.** La migración descubre por el ACL quién conserva EXECUTE y falla si es
+  alguien distinto del dueño. El REVOKE va en `supabase/provision/alta-ci.sql`,
+  como el de `bob_evaluador`, protegido por `to_regprocedure`. `bob.sql` no se
+  toca: es idéntico byte a byte al de Bzzz. En cambio, el UPDATE(`mutative`) sí
+  lo revoca `bob_migrador`: tras ALTER OWNER el grantor pasa al dueño nuevo
+  (comprobado con ROLLBACK).
+- **F-87 · el costo de `bob_cell_state`.** No filtra por métrica: sobre un canal
+  (WhatsApp) tarda unos 300 ms con 1 día de ventana y unos 2,5 s con 15 días. El
+  fixture tiene 5 canales. `bob_anomaly_status` lo lee una sola vez por llamada,
+  solo para los canales que alcanza una regla habilitada y sobre la ventana
+  ampliada por la `baseline_days` más larga, así que el costo crece con esa
+  ventana y con el número de canales.
+
+**Consumer checks.** Bob-New: el botón Verify deja de funcionar como tenant
+(verificar es del dueño). `deploy/caja`: el drenador llama a
+`bob.bob_outbox_drain`. Bzzz: su alta necesita el mismo REVOKE de
+`bob_autobotz_record_verification` que `alta-ci.sql`.
+
 ## BObee y el productor de sentimiento: specs para construir apagado (9 dic) **[PROPUESTA · Henry decide; F-82 y F-83 van a Federico]**
 
 Dos specs nuevas, solo documentos, sobre las ADR 0002 y 0003 (PR #100):
