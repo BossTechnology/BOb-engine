@@ -680,7 +680,7 @@ describe('Security', () => {
 // abstained, and the §5 identity still closes. The reference feeder writes it
 // from fictitious labels: every customer turn of the period carries
 // orga.outcome = classifier_down (producer spec §4.4). The feeder commits (F-22),
-// so the rows are removed afterwards.
+// so the window is cleared afterwards in every projection, and a leftover fails.
 describe('D55 · an auto-off period (test 23)', () => {
   const SRC = 'tenant-a.whatsapp'
   const WIN_FROM = '2026-11-25T10:00:00Z'
@@ -701,23 +701,47 @@ describe('D55 · an auto-off period (test 23)', () => {
     ...down('2026-11-25T10:10:30Z', 'o6'), ...down('2026-11-25T10:11:30Z', 'o7'), ...down('2026-11-25T10:12:30Z', 'o8'),
   ]
   let feeder
+  // Every bucketed projection the feeder can write to, found, not listed: the
+  // partitioned proj_* tables of `bob` with an org_id and a bucket_start.
+  const projections = async () => (await db.query(`
+    SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'bob' AND c.relkind = 'p' AND c.relname LIKE 'proj\\_%'
+       AND (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = c.oid AND NOT a.attisdropped
+              AND a.attname IN ('org_id', 'bucket_start')) = 2
+     ORDER BY 1`)).rows.map((r) => r.name)
+  const leftovers = async () => {
+    const out = {}
+    for (const t of await projections()) {
+      const { rows: [r] } = await db.query(
+        `SELECT count(*)::int AS n FROM bob.${t} WHERE org_id = $1 AND bucket_start >= $2 AND bucket_start < $3`,
+        [TENANT_A, WIN_FROM, WIN_TO])
+      if (r.n) out[t] = r.n
+    }
+    return out
+  }
   const wipe = async () => {
-    for (const t of ['bob.proj_sentiment', 'bob.proj_metric_counts']) {
-      await db.query(`DELETE FROM ${t} WHERE org_id = $1 AND feeder_version <> 'slice4-test'
-                         AND bucket_start >= $2 AND bucket_start < $3`, [TENANT_A, WIN_FROM, WIN_TO])
+    for (const t of await projections()) {
+      await db.query(`DELETE FROM bob.${t} WHERE org_id = $1 AND bucket_start >= $2 AND bucket_start < $3`,
+        [TENANT_A, WIN_FROM, WIN_TO])
     }
   }
 
   before(async () => {
+    assert.deepEqual(await leftovers(), {}, 'the window is not clean before the run')
     await db.query('GRANT bob_feeder TO current_user')
     feeder = await connectAs('bob_feeder')
     await runFeeder(feeder, new MemoryTruthStore({ events, watermark: '2026-11-25T12:00:00Z' }),
       { from: WIN_FROM, to: WIN_TO, orgIds: [TENANT_A] })
   })
   after(async () => {
-    await wipe()
-    await feeder?.end()
-    await db.query('REVOKE bob_feeder FROM current_user')
+    try {
+      await wipe()
+      // The guard: a row left in any projection fails the run.
+      assert.deepEqual(await leftovers(), {}, 'the feeder run left rows behind')
+    } finally {
+      await feeder?.end()
+      await db.query('REVOKE bob_feeder FROM current_user')
+    }
   })
 
   const orgaRows = async () => (await panel([WHATSAPP], { from: WIN_FROM, to: WIN_TO }))

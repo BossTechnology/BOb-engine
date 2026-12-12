@@ -6351,3 +6351,11 @@ alimentador restaurado pasa. Contra `main` pasa sin cambio de código.
   los conteos visibles. La prueba `23b` está marcada `todo` con la expectativa de
   la spec (`observed`); no afirma `not_observed` como correcto y no pone el CI en
   rojo.
+
+**Limpieza (revisión NO APTO sobre `983a0a0`).** La prueba borraba solo
+`proj_sentiment` y `proj_metric_counts`, y el alimentador también deja ceros
+observados en `proj_durations` (12 filas de WhatsApp en la ventana). Ahora borra
+la ventana en todas las proyecciones con `org_id` y `bucket_start`, descubiertas
+en el catálogo, y un guard falla si queda una fila, antes o después de la
+corrida. Visto en rojo: con `proj_durations` fuera de la limpieza el guard falla
+(`proj_durations: 12`).
