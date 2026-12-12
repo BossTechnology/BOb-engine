@@ -1,0 +1,179 @@
+# bob-presidio · the analyzer configuration of the shared Presidio (BOb-40).
+#
+# One file for the AnalyzerEngineProvider (analyzer_engine_conf_file): the
+# languages, the NLP engine with the Spanish model, and the recognizer registry.
+# Spec: docs/bobee-inference.md §7.1 and docs/slice-4-sentiment-producer.md §5.
+# Redaction is a reasonable effort, not a filter (ADR 0002): it is measured on
+# presidio/fixtures/casos.json and never blocks a turn.
+#
+# YAML subset, enforced by tests/presidio-recognizers.test.mjs: block mappings
+# and sequences, plain or single-quoted scalars, comments on their own line. No
+# flow collections, anchors or double quotes. Regexes stay in what Python `re`
+# and JavaScript read the same way: no named groups, inline flags or \A \Z.
+
+supported_languages:
+  - es
+
+# Below this score a match is dropped. Context words raise a low score.
+default_score_threshold: 0.4
+
+nlp_configuration:
+  nlp_engine_name: spacy
+  models:
+    - lang_code: es
+      model_name: es_core_news_md
+  ner_model_configuration:
+    model_to_presidio_entity_mapping:
+      PER: PERSON
+      PERSON: PERSON
+    labels_to_ignore:
+      - LOC
+      - ORG
+      - MISC
+
+recognizer_registry:
+  supported_languages:
+    - es
+  # IGNORECASE | MULTILINE | DOTALL
+  global_regex_flags: 26
+  # The defaults are English (US_SSN, UK_NHS and the rest). Only what is listed.
+  load_predefined_recognizers: false
+  recognizers:
+    # Names come from the Spanish NER model; the registry needs it listed.
+    - name: SpacyRecognizer
+      type: predefined
+      supported_languages:
+        - es
+
+    - name: EmailRecognizer
+      type: predefined
+      supported_languages:
+        - language: es
+          context:
+            - correo
+            - email
+            - mail
+
+    # Luhn-checked by Presidio itself.
+    - name: CreditCardRecognizer
+      type: predefined
+      supported_languages:
+        - language: es
+          context:
+            - tarjeta
+            - credito
+            - crédito
+            - debito
+            - débito
+            - visa
+            - mastercard
+
+    # Mobiles 3xx and the national fixed lines 60x, with or without +57.
+    - name: CoPhoneRecognizer
+      type: custom
+      supported_language: es
+      supported_entity: PHONE_NUMBER
+      patterns:
+        - name: co_movil
+          regex: '(?<![\d+])(?:\+?57[ .-]?)?3\d{2}[ .-]?\d{3}[ .-]?\d{4}(?!\d)'
+          score: 0.6
+        - name: co_fijo
+          regex: '(?<![\d+])(?:\+?57[ .-]?)?60\d[ .-]?\d{3}[ .-]?\d{4}(?!\d)'
+          score: 0.6
+      context:
+        - telefono
+        - teléfono
+        - celular
+        - cel
+        - whatsapp
+        - numero
+        - número
+        - llamar
+        - fijo
+
+    # With thousands dots it is a document or an amount; without dots, any
+    # number of six to ten digits. Both lean on context.
+    - name: CoCedulaRecognizer
+      type: custom
+      supported_language: es
+      supported_entity: CO_CEDULA
+      patterns:
+        - name: cedula_puntos
+          regex: '(?<![\d.$])\d{1,3}(?:\.\d{3}){2,3}(?![\d.]\d|-\d)'
+          score: 0.3
+        - name: cedula_plana
+          regex: '(?<![\d.$A-Za-z])\d{6,10}(?![\dA-Za-z-])'
+          score: 0.05
+      context:
+        - cedula
+        - cédula
+        - cc
+        - documento
+        - identificacion
+        - identificación
+
+    # Nine digits and a check digit after a dash.
+    - name: CoNitRecognizer
+      type: custom
+      supported_language: es
+      supported_entity: CO_NIT
+      patterns:
+        - name: nit_con_digito
+          regex: '(?<![\d.])\d{3}\.?\d{3}\.?\d{3} ?- ?\d(?!\d)'
+          score: 0.5
+      context:
+        - nit
+        - empresa
+        - rut
+
+    # Two letters and seven digits; ambiguous without the word «pasaporte».
+    - name: CoPassportRecognizer
+      type: custom
+      supported_language: es
+      supported_entity: CO_PASSPORT
+      patterns:
+        - name: pasaporte_co
+          regex: '(?<![A-Za-z0-9])[A-Z]{2}\d{7}(?![A-Za-z0-9])'
+          score: 0.2
+      context:
+        - pasaporte
+        - passport
+
+    # Calle 0 # 0-00, Cra. 0A Bis No. 0-00, Av 0 # 0 - 00.
+    - name: CoAddressRecognizer
+      type: custom
+      supported_language: es
+      supported_entity: CO_ADDRESS
+      patterns:
+        - name: direccion_co
+          regex: '(?<![A-Za-z])(?:calle|cll|cl|carrera|cra|kra|kr|cr|avenida|av|diagonal|dg|transversal|tv)\.? ?\d{1,3} ?[a-z]?(?: ?bis)?(?: ?(?:sur|este))? ?(?:#|n[o°º]\.?|numero|número) ?\d{1,3} ?[a-z]? ?- ?\d{1,3}(?!\d)'
+          score: 0.6
+      context:
+        - direccion
+        - dirección
+        - vivo
+        - domicilio
+        - envio
+        - envío
+
+    # Account numbers: the 3-6-2 shape with dashes, or a long run of digits
+    # that only context makes an account.
+    - name: CoBankAccountRecognizer
+      type: custom
+      supported_language: es
+      supported_entity: CO_BANK_ACCOUNT
+      patterns:
+        - name: cuenta_guiones
+          regex: '(?<![\d-])\d{3}-\d{6}-\d{2}(?![\d-])'
+          score: 0.5
+        - name: cuenta_larga
+          regex: '(?<![\d.A-Za-z-])\d{11,20}(?![\dA-Za-z-])'
+          score: 0.05
+      context:
+        - cuenta
+        - ahorros
+        - corriente
+        - consignar
+        - transferir
+        - nequi
+        - daviplata
