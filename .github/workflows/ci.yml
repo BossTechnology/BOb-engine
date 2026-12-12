@@ -163,6 +163,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/p5-roles.test.mjs
+      - name: BObee in the base · bob.ai_org() and the seal, BI-1, BI-2, BI-3 (first half), BI-4, BI-5
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/bobee-inference.test.mjs
       - name: P5 Q6 (a) · the staged member refs, INSERT only for the feeder, under the tenant's claim
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
