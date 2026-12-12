@@ -6472,7 +6472,9 @@ llave: el relay envía los turnos de un canal solo si está encendido en
 (`security_invoker = false`), SELECT solo para `bob_feeder`, que sigue sin
 poder leer `bob.channel_capabilities`. REVOKE explícito a PUBLIC, `anon`,
 `authenticated`, `service_role`, `bob_app`, `bob_ai_ro` y `bob_evaluador`.
-Dos columnas y nada más: el relay no necesita más para decidir.
+Dos columnas y nada más: el relay no necesita más para decidir. Solo salen
+parejas cuyo canal es de esa organización (`JOIN bob.channels` por `id` y
+`org_id`; F-99).
 
 **SP-11** (`tests/slice4-producer.test.mjs`), vista en rojo contra la cadena
 de `main` (0395733) sin la migración:
@@ -6480,12 +6482,13 @@ de `main` (0395733) sin la migración:
 | Prueba | Rojo |
 |---|---|
 | `bob_feeder` lee los canales `orga_conversation` de los dos tenants, y nada más | `relation "bob.v_feeder_orga_channels" does not exist` |
-| Si `bob_app` quita `orga_conversation`, el canal sale de la vista | `relation … does not exist` |
+| Si `bob_app` quita `orga_conversation`, el canal sale de la vista | `relation … does not exist`. Tras la revisión de #119, el test borra la fila como `bob_app` bajo el claim de A y lee después como `bob_feeder` |
+| Una pareja con el canal de otro tenant no llega a la vista (F-99) | con la vista de 086b666: `bob_app` de A escribe (A, canal de B) y la vista la publica con `org_id` A |
 | `bob_feeder` sigue sin leer `channel_capabilities` (F-21) | pasaba ya: es la línea base |
 | Es definer y ningún otro rol tiene privilegios sobre ella | `relation … does not exist` |
 | PUBLIC, `anon`, `authenticated`, `service_role`, `bob_app`, `bob_ai_ro` y `bob_evaluador` no la leen | `relation … does not exist` |
 
-Con la migración: 5/5, y `pnpm run test:tenancy` 77/0 (los guards de tenancy
+Con la migración: 6/6, y `pnpm run test:tenancy` 77/0 (los guards de tenancy
 no exigen nada de la vista).
 
 **Enmienda a F-21, abierta para Henry: el alimentador lee tres vistas, no dos.**
@@ -6521,3 +6524,20 @@ archivo nuevo. Va después del paso de `tests/slice4-sentiment.test.mjs`:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice4-producer.test.mjs
 ```
+
+**F-99 · ABIERTO · `channel_capabilities` no ata el canal a la organización.**
+Visto en la revisión de #119. `bob.channel_capabilities` tiene FK simples a
+`organizations` y a `channels`, sin FK compuesta, y su política RLS solo
+compara `org_id` con el claim. Por eso `bob_app` (o `authenticated`) del
+tenant A puede escribir (A, canal de B, `orga_conversation`): SP-11 lo hace
+como `bob_app` bajo el claim de A, y la RLS y las FK lo dejan pasar.
+- En esta vista queda cerrado con el `JOIN bob.channels` por (`id`, `org_id`).
+  Rojo visto con la vista de 086b666: la fila cruzada salía con `org_id` A.
+- **Sigue abierto en la tabla y en `v_feeder_channel_map`**, que casa sus
+  `capabilities` solo por `channel_id`. El hueco es anterior a este PR y va en
+  una tarjeta aparte: una FK compuesta (`org_id`, `channel_id`) →
+  `bob.channels (org_id, id)`, o una política que lo compruebe, y el mismo
+  casado en `v_feeder_channel_map`. Este PR no toca la tabla, su RLS ni esa
+  vista.
+- Para T-8: el relay casa por la pareja (`org_id`, `channel_id`), no solo por
+  `channel_id`.

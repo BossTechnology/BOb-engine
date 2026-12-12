@@ -30,8 +30,13 @@ async function inTx(fn) {
 }
 
 // Become a role inside the caller's transaction; membership rolls back.
-async function becomeRole(role) {
+// `orgId` sets the claim the tenant policy reads.
+async function becomeRole(role, orgId) {
   await db.query(`GRANT ${role} TO current_user`)
+  if (orgId) {
+    await db.query('SELECT set_config($1, $2, true)',
+      ['request.jwt.claims', JSON.stringify({ org_id: orgId })])
+  }
   await db.query(`SET LOCAL ROLE ${role}`)
 }
 
@@ -76,11 +81,45 @@ describe('SP-11 · the view of the two keys', () => {
   test('when bob_app withdraws orga_conversation, the channel leaves the view', async () => {
     await inTx(async () => {
       await db.query(`
-        INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
-        VALUES ($1, $2, 'meca_rum')`, [TENANT_A, CHANNEL_A])
+        INSERT INTO bob.channel_capabilities (org_id, channel_id, capability) VALUES
+          ($1, $2, 'orga_conversation'), ($1, $2, 'meca_rum')`, [TENANT_A, CHANNEL_A])
+      const seen = `SELECT 1 FROM ${VIEW} WHERE channel_id = $1`
+
+      await db.query('SAVEPOINT before_feeder')
       await becomeRole('bob_feeder')
-      const { rows } = await db.query(`SELECT 1 FROM ${VIEW} WHERE channel_id = $1`, [CHANNEL_A])
-      assert.equal(rows.length, 0)
+      assert.equal((await db.query(seen, [CHANNEL_A])).rows.length, 1, 'declared, so in the view')
+      await db.query('ROLLBACK TO SAVEPOINT before_feeder')
+
+      // bob_app withdraws it under tenant A's claim, as the switch does.
+      await becomeRole('bob_app', TENANT_A)
+      const removed = await db.query(`
+        DELETE FROM bob.channel_capabilities
+         WHERE channel_id = $1 AND capability = 'orga_conversation'`, [CHANNEL_A])
+      assert.equal(removed.rowCount, 1)
+      await db.query('RESET ROLE')
+
+      await becomeRole('bob_feeder')
+      assert.equal((await db.query(seen, [CHANNEL_A])).rows.length, 0, 'withdrawn, so out of the view')
+    })
+  })
+
+  // F-99. channel_capabilities checks org_id against the claim and channel_id
+  // against bob.channels, but not that the channel is the organization's. The
+  // view publishes only pairs where it is.
+  test('a pair whose channel is another tenant\'s does not reach the view', async () => {
+    await inTx(async () => {
+      // Written as bob_app of tenant A would: A's claim, B's channel.
+      await becomeRole('bob_app', TENANT_A)
+      assert.equal(await refusal(`
+        INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_B]), null,
+        'the crossed row could not be written as bob_app of tenant A')
+      await db.query('RESET ROLE')
+
+      await becomeRole('bob_feeder')
+      const { rows } = await db.query(
+        `SELECT org_id::text FROM ${VIEW} WHERE channel_id = $1`, [CHANNEL_B])
+      assert.deepEqual(rows, [], 'tenant A switched on the second key of a tenant B channel')
     })
   })
 

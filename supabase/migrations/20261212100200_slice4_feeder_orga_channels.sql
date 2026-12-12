@@ -11,6 +11,11 @@
 -- reads across tenants without a grant on bob.channel_capabilities. Two
 -- columns and nothing else: the relay needs no more to decide. SELECT for
 -- bob_feeder alone.
+--
+-- F-99. channel_capabilities checks org_id against the claim and channel_id
+-- against bob.channels, each on its own, so tenant A can write a row naming
+-- tenant B's channel. The join on (id, org_id) keeps such a row out: only a
+-- channel's own organization switches on its second key.
 -- ════════════════════════════════════════════════════════════════════════════
 
 BEGIN;
@@ -20,6 +25,7 @@ WITH (security_invoker = false) AS
   SELECT cc.org_id,
          cc.channel_id
     FROM bob.channel_capabilities cc
+    JOIN bob.channels c ON c.id = cc.channel_id AND c.org_id = cc.org_id
    WHERE cc.capability = 'orga_conversation';
 
 COMMENT ON VIEW bob.v_feeder_orga_channels IS
