@@ -609,13 +609,27 @@ describe('§5 · bob_evaluate runs both halves in one statement', () => {
       await cells(steady(24))
       await cells([[0, 100]])
       await db.query('COMMIT')
+      const { rows: [{ pid }] } = await c2.query('SELECT pg_backend_pid() AS pid')
       await c1.query('BEGIN'); await c2.query('BEGIN')
       await c1.query('SELECT * FROM bob.bob_evaluate_anomalies_at($1, $2)', [TENANT_A, at(1)])
       const second = c2.query('SELECT * FROM bob.bob_evaluate_anomalies_at($1, $2)', [TENANT_A, at(1)])
-      await new Promise((res) => setTimeout(res, 300))
+      // Commit the first pass only once the second is blocked. A fixed sleep
+      // let the second pass's slow read finish after the commit, so it saw the
+      // first pass's state and the test passed without the lock. Without the
+      // lock the second pass blocks later, on the state upsert, after it has
+      // already written its own alert.
+      let waiting
+      for (let i = 0; i < 600 && !waiting; i++) {
+        const { rows } = await db.query(`SELECT l.locktype FROM pg_locks l
+          WHERE l.pid = $1 AND NOT l.granted`, [pid])
+        waiting = rows[0]?.locktype
+        if (!waiting) await new Promise((res) => setTimeout(res, 50))
+      }
+      assert.ok(waiting, 'the second pass never blocked')
       await c1.query('COMMIT')
       await second
       await c2.query('COMMIT')
+      assert.equal(waiting, 'advisory', 'the second pass blocked on something other than the lock')
       assert.equal((await alerts(r)).length, 1)
     } finally {
       await c1.end(); await c2.end()
