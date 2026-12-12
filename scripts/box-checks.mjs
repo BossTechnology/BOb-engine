@@ -353,6 +353,31 @@ export async function stagingRunWarnings(client, { now = new Date(), maxAgeHours
   return warnings
 }
 
+// Slice 8 phase 1, A8: an intention the drain may not return stays queued,
+// with no expiry, and is delivered late if its binding is enabled or verified
+// again. Every queued intention older than `maxAgeHours` is a warning, with its
+// binding and why the drain leaves it: a person sees it before it goes out
+// days late. A warning, not a finding: the transmitter may only be behind.
+export async function queuedIntentionWarnings(client, { now = new Date(), maxAgeHours = 1 } = {}) {
+  const bound = new Date(new Date(now).getTime() - maxAgeHours * 3_600_000)
+  const { rows } = await client.query(`
+    SELECT q.id::text, q.org_id::text, q.autobotz_id::text, b.label, q.created_at,
+           CASE WHEN q.mutative THEN 'admitted as mutative'
+                WHEN b.mutative THEN 'binding now mutative'
+                WHEN NOT b.enabled THEN 'binding disabled'
+                WHEN public.bob_autobotz_state(b.verify_state, b.verified_at, $2::timestamptz)
+                     IS DISTINCT FROM 'ok'
+                  THEN 'binding ' || coalesce(public.bob_autobotz_state(b.verify_state,
+                         b.verified_at, $2::timestamptz), 'unverified')
+                ELSE 'not drained yet' END AS reason
+      FROM bob.outbound_queue q
+      JOIN bob.autobotz b ON b.id = q.autobotz_id AND b.org_id = q.org_id
+     WHERE q.state = 'queued' AND q.created_at < $1
+     ORDER BY q.created_at, q.id`, [bound, new Date(now)])
+  return rows.map((r) => `intention ${r.id} (organization ${r.org_id}), binding ` +
+    `${r.autobotz_id} (${r.label}): queued since ${new Date(r.created_at).toISOString()}, ${r.reason}`)
+}
+
 // Who can sign in. bob-web answers 403 to an account with no row in bob.users or
 // with active = false, so an organization with no active user is a box nobody
 // can enter. A warning, not a failure: a box that was just migrated has no users

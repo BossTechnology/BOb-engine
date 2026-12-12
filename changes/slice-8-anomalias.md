@@ -1,0 +1,1 @@
+- feat(db): Slice 8 fase 1: reglas de anomalía con nombre sobre una línea base robusta de celdas selladas y observadas, evaluadas en el mismo `bob_evaluate`; `bob_detections` muestra las detecciones de Flink sin alertar; y solo una intención no mutativa sale del outbox (`bob.bob_outbox_drain`), con verificar como tarea del dueño (F-73, F-85 a F-87).

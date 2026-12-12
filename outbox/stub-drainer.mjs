@@ -4,8 +4,9 @@
 // credential and calls no provider. Something else transmits. Until that exists
 // this stub stands in for it, and does the two things a transmitter does that
 // BOb can observe:
-//   - it takes queued intentions off the outbox (public.bob_outbox_drain), which
-//     never returns one awaiting approval;
+//   - it takes queued intentions off the outbox (bob.bob_outbox_drain since
+//     Slice 8, F-85), which never returns one awaiting approval nor one whose
+//     binding is mutative, disabled, or not verified and fresh;
 //   - it reports each attempt as a `delivery_attempt` business event, the shape
 //     BzzzBX would carry, so the outcome reaches BOb the real way: truth store,
 //     reference feeder, proj_deliveries.
@@ -33,7 +34,7 @@ export async function drainToStub(db, { orgId, tenantSlug, sourceKey, limit = 10
   try {
     await db.query('SELECT set_config($1, $2, true)',
       ['request.jwt.claims', JSON.stringify({ org_id: orgId })])
-    ;({ rows: drained } = await db.query('SELECT * FROM public.bob_outbox_drain($1)', [limit]))
+    ;({ rows: drained } = await db.query('SELECT * FROM bob.bob_outbox_drain($1)', [limit]))
     await db.query('COMMIT')
   } catch (e) {
     await db.query('ROLLBACK')

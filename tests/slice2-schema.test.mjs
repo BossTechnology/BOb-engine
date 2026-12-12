@@ -225,7 +225,10 @@ const SIGN_IN = new Set(['bob.users'])
 // owner (spec §6, §9); bob_app reads it.
 // Review of 27 Nov: alerts are written by the evaluator and the RS-33
 // trigger, as the owner; a row bob_app wrote could silence an escalation.
-const READ_ONLY = new Set(['bob.audit_log', 'bob.evaluation_state', 'bob.alert_log'])
+// Slice 8: bob.anomaly_evaluation_state is bob.evaluation_state's twin for
+// anomaly subjects, written only by the evaluator.
+const READ_ONLY = new Set(['bob.audit_log', 'bob.evaluation_state', 'bob.alert_log',
+  'bob.anomaly_evaluation_state'])
 
 describe('§10 · bob_app grants, found rather than listed', () => {
   // P5 Q6 (a): a feeder staging table, found by its grants, is the third
@@ -757,13 +760,20 @@ const NAMESPACE_LITERAL =
 const REASON_PREFIXES = ['capability_not_declared', 'no_definition']
 const REASON_LITERAL = new RegExp(`(['"\`])(${REASON_PREFIXES.join('|')}):\\1\\s*(\\|\\||\\+)`, 'g')
 
+// Slice 8 §4: an anomaly's subject key starts with `anomaly:` (the CHECK on
+// anomaly_evaluation_state), so it never collides with a threshold's. A key
+// prefix, not a ref. Named by hand for the same reason as the reason codes.
+const KEY_PREFIXES = ['anomaly']
+const KEY_LITERAL = new RegExp(
+  `(['"\`])(${KEY_PREFIXES.join('|')}):\\1\\s*(\\|\\||\\+)|\`(${KEY_PREFIXES.join('|')}):\\$\\{`, 'g')
+
 function namespaceLiteralFindings(files, read) {
   const findings = []
   for (const f of files) {
     if (f === 'tests/slice2-schema.test.mjs') continue   // this guard's own pattern
     read(f).split('\n').forEach((line, i) => {
       if (line.trimStart().startsWith('--') || line.trimStart().startsWith('//')) return
-      if (NAMESPACE_LITERAL.test(line.replace(REASON_LITERAL, ''))) findings.push(`${f}:${i + 1}: ${line.trim()}`)
+      if (NAMESPACE_LITERAL.test(line.replace(REASON_LITERAL, '').replace(KEY_LITERAL, ''))) findings.push(`${f}:${i + 1}: ${line.trim()}`)
     })
   }
   return findings
@@ -801,9 +811,12 @@ describe('§10 · nothing typed that must be declared', () => {
       'ok.mjs': 'const ref = `${channel.source_key}:${id}`',
       'reason.sql': `SELECT 'capability_not_declared:' || cap FROM caps`,
       'e.sql': `SELECT 'capability_not_declared:' || cap, 'pbx:' || ext FROM caps`,
+      'key.sql': `SELECT 'anomaly:' || rule_id::text FROM rules`,
+      'key.mjs': 'const key = `anomaly:${rule}:${channel}:`',
+      'f.mjs': 'const key = `anomaly:${rule}`, ref = `pbx:${ext}`',
     }
     const found = namespaceLiteralFindings(Object.keys(probes), (f) => probes[f])
-    assert.deepEqual(found.map((x) => x.split(':')[0]), ['a.sql', 'b.mjs', 'c.mjs', 'd.sql', 'e.sql'])
+    assert.deepEqual(found.map((x) => x.split(':')[0]), ['a.sql', 'b.mjs', 'c.mjs', 'd.sql', 'e.sql', 'f.mjs'])
   })
 
   test('no code path, view, function or seed derives capabilities from channel_type', async () => {
