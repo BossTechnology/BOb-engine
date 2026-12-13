@@ -506,3 +506,41 @@ export async function truncateDefaultFindings(client) {
   return rows.map((r) => `tables ${r.schema} creates hand TRUNCATE to ${r.grantee} by default`)
 }
 
+
+// F-99. A foreign key from one tenant table to another has to carry the
+// tenant: org_id among its columns, landing on the referenced table's org_id.
+// Without it, RLS holds the row's org_id to the claim and nothing holds the
+// row it points to, so tenant A can write a row naming tenant B's channel.
+// Discovered from pg_constraint: every foreign key whose two ends both carry
+// org_id, wherever they live. A key to a table without org_id (organizations,
+// the catalog) is not a tenant-to-tenant key and is not checked here.
+export async function crossTenantKeyFindings(client) {
+  const { rows } = await client.query(`
+    SELECT c.relname AS table_name,
+           format('%I.%I', n.nspname, c.relname) AS qualified,
+           fk.conname,
+           format('%I.%I', rn.nspname, r.relname) AS referenced
+      FROM pg_constraint fk
+      JOIN pg_class c      ON c.oid = fk.conrelid
+      JOIN pg_namespace n  ON n.oid = c.relnamespace
+      JOIN pg_class r      ON r.oid = fk.confrelid
+      JOIN pg_namespace rn ON rn.oid = r.relnamespace
+     WHERE fk.contype = 'f'
+       AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+       AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid
+                      AND a.attname = 'org_id' AND NOT a.attisdropped)
+       AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = r.oid
+                      AND a.attname = 'org_id' AND NOT a.attisdropped)
+       AND NOT EXISTS (
+         SELECT 1 FROM generate_subscripts(fk.conkey, 1) i
+           JOIN pg_attribute src ON src.attrelid = fk.conrelid AND src.attnum = fk.conkey[i]
+           JOIN pg_attribute dst ON dst.attrelid = fk.confrelid AND dst.attnum = fk.confkey[i]
+          WHERE src.attname = 'org_id' AND dst.attname = 'org_id')
+     ORDER BY 2, 3`)
+  return rows.map((r) => ({
+    table: r.table_name,
+    rule: 'ID-10',
+    finding: `${r.conname} on ${r.qualified} references ${r.referenced} without org_id, ` +
+      'so a row can point to another tenant\'s row',
+  }))
+}

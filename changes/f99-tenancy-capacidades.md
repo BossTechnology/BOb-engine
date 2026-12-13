@@ -1,0 +1,1 @@
+- fix(db): `bob.channel_capabilities` ata el canal a su organización con una FK compuesta y `v_feeder_channel_map` casa por la pareja; un guard de tenancy descubre las FK entre tablas de tenant sin `org_id` (F-99, F-100).

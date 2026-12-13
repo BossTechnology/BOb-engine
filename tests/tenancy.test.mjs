@@ -6,13 +6,16 @@
 
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   connect, loadFixture, asTenant, tenantTables, tenantRootTables, TENANCY_FLOOR, TENANT_A, TENANT_B,
+  REPO_ROOT,
 } from './helpers/db.mjs'
 import {
   structuralFindings, projectionGrantFindings, aggregateLeakFindings,
   feederStagingTables, tenantTablesUnreadableByApi,
-  truncateFindings, truncateDefaultFindings,
+  truncateFindings, truncateDefaultFindings, crossTenantKeyFindings,
 } from './helpers/rls.mjs'
 
 let db
@@ -406,5 +409,134 @@ describe('F-46 · bob_app reads its organization and writes none', () => {
         await db.query('ROLLBACK')
       }
     }
+  })
+})
+
+// F-99: a row of tenant A that names tenant B's row. bob.channel_capabilities
+// held org_id to the claim (RLS) and channel_id to bob.channels (a single-column
+// key), and nothing held the channel to the organization. The composite key of
+// 20261213100000 does.
+const CHANNEL_A = 'aaaaaaaa-2222-4000-8000-000000000001'
+const CHANNEL_B = 'bbbbbbbb-2222-4000-8000-000000000002'
+
+// The keys the guard below finds open today, by constraint. F-100: same hole
+// as F-99, not closed by it. The list only shrinks: a key that appears and is
+// not here fails, and a key here that is no longer found fails too, so closing
+// one means deleting its line.
+const F100_OPEN = [
+]
+
+describe('F-99 · a tenant does not declare a capability on another tenant\'s channel', () => {
+  async function asBobApp(orgId, fn) {
+    await db.query('BEGIN')
+    try {
+      await db.query('GRANT bob_app TO current_user')
+      await db.query('SELECT set_config($1, $2, true)', ['request.jwt.claims', JSON.stringify({ org_id: orgId })])
+      await db.query('SET LOCAL ROLE bob_app')
+      return await fn()
+    } finally {
+      await db.query('ROLLBACK')
+    }
+  }
+
+  test('bob_app of tenant A cannot write (A, a channel of B)', async () => {
+    await asBobApp(TENANT_A, async () => {
+      await assert.rejects(db.query(`
+        INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_B]),
+      (e) => e.code === '23503' && e.constraint === 'channel_capabilities_channel_id_org_id_fkey')
+    })
+  })
+
+  test('nor move one of its own rows onto a channel of B', async () => {
+    await asBobApp(TENANT_A, async () => {
+      await db.query(`INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, 'meca_rum') ON CONFLICT DO NOTHING`, [TENANT_A, CHANNEL_A])
+      await assert.rejects(db.query(`UPDATE bob.channel_capabilities SET channel_id = $2
+        WHERE org_id = $1 AND channel_id = $3 AND capability = 'meca_rum'`, [TENANT_A, CHANNEL_B, CHANNEL_A]),
+      (e) => e.code === '23503')
+    })
+  })
+
+  test('the owner cannot either: the key binds every role, not only the ones RLS applies to', async () => {
+    await db.query('BEGIN')
+    try {
+      await assert.rejects(db.query(`INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_B]), (e) => e.code === '23503')
+    } finally {
+      await db.query('ROLLBACK')
+    }
+  })
+
+  // The feeder's channel map matches capabilities by the pair. With the key it
+  // could not see a crossed row anyway; this pins the view, so that dropping
+  // the key would not quietly publish A's declaration as B's channel's again.
+  test('v_feeder_channel_map does not give B\'s channel a capability written under A', async () => {
+    await db.query('BEGIN')
+    try {
+      await db.query('ALTER TABLE bob.channel_capabilities DROP CONSTRAINT channel_capabilities_channel_id_org_id_fkey')
+      await db.query(`DELETE FROM bob.channel_capabilities WHERE channel_id = $1`, [CHANNEL_B])
+      await db.query(`INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_B])
+      await db.query('GRANT bob_feeder TO current_user')
+      await db.query('SET LOCAL ROLE bob_feeder')
+      const { rows } = await db.query(
+        'SELECT org_id::text, capabilities FROM bob.v_feeder_channel_map WHERE channel_id = $1', [CHANNEL_B])
+      assert.deepEqual(rows, [{ org_id: TENANT_B, capabilities: [] }])
+    } finally {
+      await db.query('ROLLBACK')
+    }
+  })
+
+  // The migration applies to a box with data in it. A crossed row already
+  // there is not deleted: the migration stops, names it, and leaves it.
+  test('the migration stops on an existing crossed row, names it, and deletes nothing', async () => {
+    const dir = join(REPO_ROOT, 'supabase/migrations')
+    const file = readdirSync(dir).find((f) => f.startsWith('20261213100000_'))
+    const body = readFileSync(join(dir, file), 'utf8').replace(/^BEGIN;$/m, '').replace(/^COMMIT;$/m, '')
+
+    await db.query('BEGIN')
+    try {
+      // The table as it was before the migration, with a crossed row.
+      await db.query('ALTER TABLE bob.channel_capabilities DROP CONSTRAINT channel_capabilities_channel_id_org_id_fkey')
+      await db.query(`ALTER TABLE bob.channel_capabilities ADD CONSTRAINT channel_capabilities_channel_id_fkey
+        FOREIGN KEY (channel_id) REFERENCES bob.channels (id) ON DELETE CASCADE`)
+      await db.query(`INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_B])
+
+      await db.query('SAVEPOINT migration')
+      await assert.rejects(db.query(body), (e) => {
+        assert.match(e.message, /^F-99: bob\.channel_capabilities holds 1 row\(s\) declaring a capability on another organization's channel$/)
+        assert.match(e.detail, new RegExp(`org_id ${TENANT_A}, channel_id ${CHANNEL_B} \\(channel of org ${TENANT_B}\\)`))
+        assert.match(e.hint, /^Nothing was changed\./)
+        return true
+      })
+      await db.query('ROLLBACK TO SAVEPOINT migration')
+      const { rows } = await db.query(`SELECT 1 FROM bob.channel_capabilities WHERE org_id = $1 AND channel_id = $2`,
+        [TENANT_A, CHANNEL_B])
+      assert.equal(rows.length, 1, 'the crossed row was deleted')
+
+      // Once the operator removes it, the same migration applies over the data.
+      await db.query(`DELETE FROM bob.channel_capabilities WHERE org_id = $1 AND channel_id = $2`, [TENANT_A, CHANNEL_B])
+      await db.query(body)
+      const { rows: [fk] } = await db.query(`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+        WHERE conname = 'channel_capabilities_channel_id_org_id_fkey'`)
+      assert.equal(fk.def, 'FOREIGN KEY (channel_id, org_id) REFERENCES bob.channels(id, org_id) ON DELETE CASCADE')
+    } finally {
+      await db.query('ROLLBACK')
+    }
+  })
+
+  // Discovered, not named: every foreign key between two tables that carry
+  // org_id, in any schema. tenancy-meta shows it reports a key without org_id.
+  test('a foreign key between two tenant tables carries org_id, except the ones F-100 records', async () => {
+    const found = (await crossTenantKeyFindings(db)).map((f) => f.finding)
+    assert.ok(!found.some((f) => f.includes('bob.channel_capabilities ')), 'F-99 is open again')
+    const key = (f) => f.split(' references ')[0]
+    const open = new Set(F100_OPEN)
+    assert.deepEqual(found.filter((f) => !open.has(key(f))), [],
+      'a new foreign key between tenant tables does not carry org_id')
+    assert.deepEqual(F100_OPEN.filter((k) => !found.some((f) => key(f) === k)), [],
+      'closed, so delete its line from F100_OPEN')
   })
 })
