@@ -513,7 +513,8 @@ export async function truncateDefaultFindings(client) {
 // row it points to, so tenant A can write a row naming tenant B's channel.
 // Discovered from pg_constraint: every foreign key whose two ends both carry
 // org_id, wherever they live. A key to a table without org_id (organizations,
-// the catalog) is not a tenant-to-tenant key and is not checked here.
+// the catalog) is not a tenant-to-tenant key and is not checked here. A key a
+// partition inherits (conparentid) is its parent's, reported once, there.
 export async function crossTenantKeyFindings(client) {
   const { rows } = await client.query(`
     SELECT c.relname AS table_name,
@@ -525,7 +526,7 @@ export async function crossTenantKeyFindings(client) {
       JOIN pg_namespace n  ON n.oid = c.relnamespace
       JOIN pg_class r      ON r.oid = fk.confrelid
       JOIN pg_namespace rn ON rn.oid = r.relnamespace
-     WHERE fk.contype = 'f'
+     WHERE fk.contype = 'f' AND fk.conparentid = 0
        AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
        AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid
                       AND a.attname = 'org_id' AND NOT a.attisdropped)

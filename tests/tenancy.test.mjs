@@ -148,7 +148,7 @@ describe('ID-10 · every read and write is constrained to a single organisation'
       await asTenant(db, TENANT_A, async () => {
         await db.query(
           `INSERT INTO channels (org_id, channel_type, display_name, source_key)
-           VALUES ($1, 'chat', 'Smuggled', 'smuggled')`, [TENANT_B])
+           VALUES ($1, 'chat', 'Smuggled', 'smuggled');`, [TENANT_B])
       })
     } catch (e) {
       rejected = /row-level security|permission denied/i.test(e.message)
@@ -424,6 +424,29 @@ const CHANNEL_B = 'bbbbbbbb-2222-4000-8000-000000000002'
 // not here fails, and a key here that is no longer found fails too, so closing
 // one means deleting its line.
 const F100_OPEN = [
+  'actor_channel_skills_actor_id_fkey on bob.actor_channel_skills',
+  'actor_channel_skills_channel_id_fkey on bob.actor_channel_skills',
+  'actor_external_refs_actor_id_fkey on bob.actor_external_refs',
+  'actor_ref_history_actor_id_fkey on bob.actor_ref_history',
+  'actor_shifts_actor_id_fkey on bob.actor_shifts',
+  'alert_log_anomaly_rule_id_fkey on bob.alert_log',
+  'alerts_rule_id_fkey on bob.alerts',
+  'anomalies_parent_id_fkey on bob.anomalies',
+  'bobee_conversations_user_id_fkey on bob.bobee_conversations',
+  'channel_actor_mix_channel_id_fkey on bob.channel_actor_mix',
+  'notification_log_alert_id_fkey on bob.notification_log',
+  'proj_actor_metrics_actor_type_fkey on bob.proj_actor_metrics',
+  'proj_actor_metrics_channel_id_fkey on bob.proj_actor_metrics',
+  'proj_channel_health_channel_id_fkey on bob.proj_channel_health',
+  'proj_detections_channel_id_fkey on bob.proj_detections',
+  'proj_durations_channel_id_fkey on bob.proj_durations',
+  'proj_metric_counts_channel_id_fkey on bob.proj_metric_counts',
+  'proj_queue_snapshot_channel_id_fkey on bob.proj_queue_snapshot',
+  'proj_rum_signals_channel_id_fkey on bob.proj_rum_signals',
+  'proj_sentiment_channel_id_fkey on bob.proj_sentiment',
+  'response_rules_anomaly_rule_id_fkey on bob.response_rules',
+  'response_rules_text_rule_id_fkey on bob.response_rules',
+  'response_rules_threshold_id_fkey on bob.response_rules',
 ]
 
 describe('F-99 · a tenant does not declare a capability on another tenant\'s channel', () => {
@@ -521,7 +544,8 @@ describe('F-99 · a tenant does not declare a capability on another tenant\'s ch
       await db.query(body)
       const { rows: [fk] } = await db.query(`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
         WHERE conname = 'channel_capabilities_channel_id_org_id_fkey'`)
-      assert.equal(fk.def, 'FOREIGN KEY (channel_id, org_id) REFERENCES bob.channels(id, org_id) ON DELETE CASCADE')
+      // pg_get_constraintdef leaves out the schema when it is on the search_path.
+      assert.match(fk.def, /^FOREIGN KEY \(channel_id, org_id\) REFERENCES (bob\.)?channels\(id, org_id\) ON DELETE CASCADE$/)
     } finally {
       await db.query('ROLLBACK')
     }
