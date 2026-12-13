@@ -537,7 +537,7 @@ describe('§8.7 · an event-grained id keeps its event time', () => {
   })
 })
 
-describe('F-21 · the feeder reads its two views, and nothing else', () => {
+describe('F-21 · the feeder reads its three views (SQ-4), and nothing else', () => {
   test('as bob_feeder, both views return rows from both tenants', async () => {
     await inTx(async () => {
       const { rows: [member] } = await db.query(`
@@ -568,7 +568,7 @@ describe('F-21 · the feeder reads its two views, and nothing else', () => {
           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = 'bob' AND c.relkind IN ('r', 'v', 'm')
            AND NOT c.relispartition
-           AND c.relname NOT IN ('v_feeder_channel_map', 'v_feeder_actor_map')
+           AND c.relname NOT IN ('v_feeder_channel_map', 'v_feeder_actor_map', 'v_feeder_orga_channels')
            AND c.relname NOT LIKE 'proj\\_%'`)
       assert.ok(rows.length > 20, 'discovery found too few tables to mean anything')
       await becomeRole('bob_feeder')
@@ -576,7 +576,7 @@ describe('F-21 · the feeder reads its two views, and nothing else', () => {
       for (const r of rows) {
         if (await refusal(`SELECT 1 FROM ${r.qualified} LIMIT 1`) === null) readable.push(r.qualified)
       }
-      assert.deepEqual(readable, [], 'bob_feeder reads configuration beyond its two views')
+      assert.deepEqual(readable, [], 'bob_feeder reads configuration beyond its three views')
     })
   })
 
@@ -586,10 +586,11 @@ describe('F-21 · the feeder reads its two views, and nothing else', () => {
   test('no role but bob_feeder gains cross-tenant reach through the definer views', async () => {
     const { rows } = await db.query(`
       SELECT r.rolname, v AS view FROM pg_roles r,
-             unnest(ARRAY['bob.v_feeder_channel_map','bob.v_feeder_actor_map']) v
+             unnest(ARRAY['bob.v_feeder_channel_map','bob.v_feeder_actor_map','bob.v_feeder_orga_channels']) v
        WHERE has_table_privilege(r.oid, v::regclass, 'SELECT')
          AND NOT (has_table_privilege(r.oid, 'bob.channels', 'SELECT')
                   AND has_table_privilege(r.oid, 'bob.actor_ref_history', 'SELECT')
+                  AND has_table_privilege(r.oid, 'bob.channel_capabilities', 'SELECT')
                   AND (r.rolbypassrls OR r.rolsuper))
          AND r.rolname <> 'bob_feeder'
          -- Postgres's predefined groups cannot log in; their members are

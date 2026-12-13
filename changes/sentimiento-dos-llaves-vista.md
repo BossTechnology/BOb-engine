@@ -1,0 +1,1 @@
+- feat(db): la vista de las dos llaves `bob.v_feeder_orga_channels` (`org_id`, `channel_id` de los canales que declaran `orga_conversation` y son de esa organización), definer con SELECT solo para `bob_feeder` como F-21, SP-11 y el hallazgo abierto F-99 (BOb-46).
