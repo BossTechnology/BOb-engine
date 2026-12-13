@@ -167,6 +167,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/bobee-inference.test.mjs
+      - name: BObee service core · BS-1, BS-2, BS-3, BS-7, BS-8
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/bobee-service.test.mjs
       - name: P5 Q6 (a) · the staged member refs, INSERT only for the feeder, under the tenant's claim
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
@@ -199,6 +203,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice4-sentiment.test.mjs
+      - name: Slice 4 · the sentiment producer, SP-11 the view of the two keys (SQ-4)
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/slice4-producer.test.mjs
       - name: Who may sign in · bob_app reads its organization's users, signing up makes no row, provisioning, the box warning
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
