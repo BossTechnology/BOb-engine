@@ -31,8 +31,9 @@ bloquea un turno. Si Presidio no responde, no sale nada (BQ-8, SQ-5).
 | Dirección | `CO_ADDRESS` | `CoAddressRecognizer`: Calle, Carrera, Avenida, Diagonal o Transversal con `#` o `No.` |
 | Cuenta o tarjeta | `CO_BANK_ACCOUNT`, `CREDIT_CARD` | `CoBankAccountRecognizer` (3-6-2 con guiones, o una cifra larga con contexto) y `CreditCardRecognizer` (Luhn) |
 
-`load_predefined_recognizers` va en `false`: los predefinidos de Presidio son
-en inglés (US_SSN, UK_NHS…) y aquí solo carga lo que la lista nombra.
+El registro carga solo lo que la lista nombra, así que los predefinidos en
+inglés de Presidio (US_SSN, UK_NHS…) quedan fuera. Presidio valida el registro
+sin claves de más: una clave desconocida y el analizador no arranca.
 
 Los patrones de puntuación baja (cédula sin puntos, pasaporte, cuenta larga)
 solo pasan el umbral (`default_score_threshold`, 0.4) cuando una palabra de
@@ -58,19 +59,25 @@ redacciones de más. **No lo afirma:** el banco decide qué es suficiente.
 `PERSON`, `EMAIL_ADDRESS` y `CREDIT_CARD` no se miden aquí: necesitan el modelo
 o el código de Presidio.
 
-### Con el contenedor (paso manual, sin verificar en el runner)
+### Con el contenedor (paso manual, fuera de CI)
 
-No está verificado que la imagen oficial con el modelo en español corra en el
-runner de CI, así que no hay job. La imagen oficial trae el modelo en inglés;
-el español se descarga a mano. En una máquina de desarrollo, nunca en una caja:
+No hay job: no está verificado que la imagen corra en el runner. La imagen
+oficial trae solo `en_core_web_lg`; el modelo en español se descarga a mano. En
+una máquina de desarrollo, nunca en una caja.
+
+La imagen define por defecto `NLP_CONF_FILE` y `RECOGNIZER_REGISTRY_CONF_FILE`,
+y esas dos le ganan a las secciones de este archivo: hay que dejarlas vacías, o
+el analizador arranca en inglés y sin los reconocedores colombianos.
 
 ```bash
 docker run -d --name presidio-prueba -p 127.0.0.1:5002:3000 \
   -v "$PWD/presidio/recognizers.yaml:/conf/recognizers.yaml:ro" \
   -e ANALYZER_CONF_FILE=/conf/recognizers.yaml \
-  mcr.microsoft.com/presidio-analyzer:latest
+  -e NLP_CONF_FILE= -e RECOGNIZER_REGISTRY_CONF_FILE= \
+  --entrypoint sleep mcr.microsoft.com/presidio-analyzer:latest infinity
 docker exec presidio-prueba python -m spacy download es_core_news_md
-docker restart presidio-prueba
+docker exec -d -w /app -e PORT=3000 -e WORKERS=1 presidio-prueba ./entrypoint.sh
+until curl -sf http://127.0.0.1:5002/health >/dev/null; do sleep 3; done
 
 jq -c '.casos[]' presidio/fixtures/casos.json | while read -r caso; do
   texto=$(jq -r .texto <<<"$caso")
@@ -82,8 +89,28 @@ done
 docker rm -f presidio-prueba
 ```
 
-Si `ANALYZER_CONF_FILE` no lo toma la versión de la imagen, el mismo archivo se
-carga en Python con
-`AnalyzerEngineProvider(analyzer_engine_conf_file="presidio/recognizers.yaml").create_engine()`.
 El resultado (versión de la imagen, del modelo, aciertos por entidad,
 redacciones de más) va al registro del banco, no a este repositorio.
+
+### Última medición con contenedor (12 dic)
+
+`presidio-analyzer` 2.2.362 (imagen `latest`, digest `sha256:286e3fa7…`),
+spaCy 3.8.11, `es_core_news_md` 3.8.0, sobre los 30 casos del juego:
+
+| Entidad | Redactados |
+|---|---|
+| `PERSON` | 2/6 |
+| `PHONE_NUMBER` | 5/5 |
+| `EMAIL_ADDRESS` | 3/3 |
+| `CO_CEDULA` | 3/4 |
+| `CO_NIT` | 2/2 |
+| `CO_PASSPORT` | 1/1 |
+| `CO_ADDRESS` | 3/3 |
+| `CO_BANK_ACCOUNT` | 2/2 |
+| `CREDIT_CARD` | 1/1 |
+
+Ninguna redacción de más. Los nombres perdidos («Cliente Demo», «María Ejemplo
+Prueba», «Laura Demo Prueba») el modelo los ve como entidad, pero los etiqueta
+`MISC` y no `PER`, y `MISC` se ignora a propósito: tomarlo como persona
+redactaría marcas y productos. La cédula perdida es la que no lleva la palabra
+«cédula» cerca.

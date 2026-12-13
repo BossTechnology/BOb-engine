@@ -458,3 +458,15 @@ jobs:
           [ "$(psql "$ADMIN_URL" -X -A -t -c 'SELECT string_agg(version, $$,$$ ORDER BY version) FROM supabase_migrations.schema_migrations')" = "$cli_before" ] \
             || { echo "::error::the CLI's history changed"; exit 1; }
           echo "resto: whole or nothing, measured; resto and cadena run again change nothing"
+      # Last, so no step above sees it: the LOGIN step of §6.3 (BOb-44), run as
+      # postgres after the whole chain, as Henry runs it on a box. Then the
+      # second half of BI-3 reads the role back; supabase_admin, because
+      # pg_authid is a superuser's. Everywhere else the first half holds.
+      - name: BI-3 (second half) · the LOGIN step of §6.3 after the chain, as postgres
+        env:
+          POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          SUPABASE_DB_URL: postgresql://supabase_admin:postgres@127.0.0.1:54322/postgres
+          BOB_AI_RO_LOGIN_APPLIED: '1'
+        run: |
+          psql "$POSTGRES_URL" -X -q -v ON_ERROR_STOP=1 -f supabase/provision/bob-ai-ro-login.sql
+          node --test --test-concurrency=1 --test-name-pattern='^BI-3 \(second half\)' tests/bobee-inference.test.mjs

@@ -1,0 +1,1 @@
+- fix(presidio): `presidio/recognizers.yaml` carga en Presidio 2.2.362 (sin `load_predefined_recognizers`), el paso manual vacía `NLP_CONF_FILE` y `RECOGNIZER_REGISTRY_CONF_FILE`, y queda la medición con contenedor de BOb-40: nombres 2/6, lo demás completo salvo una cédula sin contexto, ninguna redacción de más.

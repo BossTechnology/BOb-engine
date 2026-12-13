@@ -177,10 +177,15 @@ describe('presidio/recognizers.yaml', () => {
     }
   })
 
-  test('the default English recognizers are not loaded', () => {
-    // With load_predefined_recognizers the registry adds US_SSN, UK_NHS and the
-    // rest, each for `en`; this box speaks Spanish and lists what it uses.
-    assert.equal(registry.load_predefined_recognizers, false)
+  // Presidio validates the registry with extra="forbid" (2.2.362,
+  // RecognizerRegistryConfig): an unknown key and the whole analyzer refuses
+  // to start, which is how `load_predefined_recognizers` was found. A registry
+  // read from configuration loads only what it lists, so the English defaults
+  // (US_SSN, UK_NHS…) stay out without a key for it.
+  test('the registry carries only the keys Presidio accepts', () => {
+    const extra = Object.keys(registry)
+      .filter((k) => !['supported_languages', 'global_regex_flags', 'recognizers'].includes(k))
+    assert.deepEqual(extra, [], `Presidio refuses to start on: ${extra.join(', ')}`)
   })
 
   test('every minimum entity of §7.1 is covered for es', () => {
@@ -222,10 +227,12 @@ const umbral = config.default_score_threshold
 
 // Obviously fake, per CLAUDE.md: the repository is public. A number is fake
 // when, past its first three digits (and a leading 57 country code), it is one
-// digit repeated. Emails end in example.com or .invalid; names say Demo,
+// digit repeated. Emails are at example.com, .org or .net
+// (RFC 2606; Presidio drops a domain whose TLD is not real, so .invalid would
+// measure nothing); names say Demo,
 // Ejemplo or Prueba.
 function obviouslyFake(entity, value) {
-  if (entity === 'EMAIL_ADDRESS') return /@(?:[a-z0-9-]+\.)*(example\.com|invalid)$/i.test(value)
+  if (entity === 'EMAIL_ADDRESS') return /@(?:[a-z0-9-]+\.)*example\.(com|org|net)$/i.test(value)
   if (entity === 'PERSON') return /\b(Demo|Ejemplo|Prueba)\b/.test(value)
   let digits = value.replace(/\D/g, '')
   if (digits.length > 10 && digits.startsWith('57')) digits = digits.slice(2)

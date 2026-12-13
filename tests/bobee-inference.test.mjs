@@ -7,7 +7,7 @@
 //
 // Each test was seen failing before it was trusted; the table is in
 // contract-amendments.md, "BOb-39 · T-1 · BObee en la base". The second half of
-// BI-3 (after the LOGIN step of §6.3) is another card's.
+// BI-3 (after the LOGIN step of §6.3) is BOb-44's, in its section there.
 //
 // Everything that changes something does so inside a transaction and rolls
 // back, except BI-1 b, which sets a session claim on purpose and clears it.
@@ -147,6 +147,53 @@ describe('BI-3 (first half) · the chain leaves bob_ai_ro as it was', () => {
          AND has_table_privilege('bob_ai_ro', c.oid, 'SELECT')
        ORDER BY 1`)
     assert.deepEqual(rows.map((r) => r.t), [])
+  })
+})
+
+// The second half of BI-3 (BOb-44): after the LOGIN step of §6.3,
+// supabase/provision/bob-ai-ro-login.sql, run as postgres after the chain. It
+// runs only where a CI job has applied that step and asks for it with
+// BOB_AI_RO_LOGIN_APPLIED=1; everywhere else the first half above holds, and
+// this one would contradict it. Seen red with the variable set and the step
+// not applied. pg_authid needs a superuser, so the job connects as one.
+const LOGIN_APPLIED = process.env.BOB_AI_RO_LOGIN_APPLIED === '1'
+
+describe('BI-3 (second half) · after the LOGIN step of §6.3', { skip: !LOGIN_APPLIED && 'the LOGIN step of §6.3 was not applied here' }, () => {
+  test('bob_ai_ro logs in, with no password and a connection limit of 4', async () => {
+    const { rows: [r] } = await db.query(`SELECT rolcanlogin, rolconnlimit, rolpassword IS NULL AS no_password
+      FROM pg_authid WHERE rolname = 'bob_ai_ro'`)
+    assert.deepEqual(r, { rolcanlogin: true, rolconnlimit: 4, no_password: true })
+  })
+
+  test('bob_ai_ro still reads no base table, and reads every v_ai_* view', async () => {
+    const { rows } = await db.query(`
+      SELECT format('%I.%I', n.nspname, c.relname) AS t
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.relkind IN ('r', 'p')
+         AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'
+         AND has_table_privilege('bob_ai_ro', c.oid, 'SELECT')
+       ORDER BY 1`)
+    assert.deepEqual(rows.map((r) => r.t), [])
+    const { rows: views } = await db.query(`
+      SELECT format('%I.%I', n.nspname, c.relname) AS v,
+             has_table_privilege('bob_ai_ro', c.oid, 'SELECT') AS reads
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.relkind IN ('v', 'm') AND c.relname LIKE 'v\\_ai\\_%'
+       ORDER BY 1`)
+    assert.ok(views.length > 0, 'no v_ai_* view found, so this proves nothing')
+    assert.deepEqual(views.filter((x) => !x.reads).map((x) => x.v), [])
+  })
+
+  test('the step refuses to give LOGIN to a bob_ai_ro that reads a base table', async () => {
+    const step = readFileSync(join(REPO_ROOT, 'supabase/provision/bob-ai-ro-login.sql'), 'utf8')
+    await db.query('BEGIN')
+    try {
+      await db.query('ALTER ROLE bob_ai_ro NOLOGIN CONNECTION LIMIT 0')
+      await db.query('GRANT SELECT ON bob.proj_queue_snapshot TO bob_ai_ro')
+      await assert.rejects(db.query(step), /reads base tables, so it gets no LOGIN: bob\.proj_queue_snapshot/)
+    } finally {
+      await db.query('ROLLBACK')
+    }
   })
 })
 
