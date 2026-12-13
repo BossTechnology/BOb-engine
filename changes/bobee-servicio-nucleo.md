@@ -1,0 +1,1 @@
+- feat(bobee): el núcleo del servicio de inferencia en `inferencia/`, catálogo cerrado de cuatro consultas, validación estricta del plan, transacción READ ONLY sellada con lectura de vuelta, límites y registros sin texto; BS-1, BS-2, BS-3, BS-7 y BS-8, apagado (BOb-45).
