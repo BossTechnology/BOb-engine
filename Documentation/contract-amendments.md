@@ -7132,3 +7132,57 @@ como `bob_app` bajo el claim de A, y la RLS y las FK lo dejan pasar.
   vista.
 - Para T-8: el relay casa por la pareja (`org_id`, `channel_id`), no solo por
   `channel_id`.
+
+## F-101 · `main` aplica sobre Febor: `20261211210500` encuentra Verify en `public` o en `bob` (BOb-49, 16 dic)
+
+**Hallazgo.** `release/febor-v2` (`04cf13f`, lo que corre la caja de Febor) movió
+`bob_autobotz_record_verification(uuid, boolean, text)` de `public` a `bob` en la
+cadena (`20261121195000`, Febor B6). `main` no traía ese archivo, y
+`20261211210500_slice8_outbox_non_mutative.sql` nombra la función como
+`'public.…'::regprocedure` en sus dos bloques de ACL. Sobre la base de Febor,
+`resto` aplicaba hasta `20261211210400` y se paraba ahí («function
+public.bob_autobotz_record_verification(uuid,boolean,text) does not exist»).
+Con la release fusionada en `main`, lo mismo pasa desde cero, porque la cadena
+la mueve antes de `resto`. Una migración nueva posterior no sirve: `resto`
+aplica por versión, y `20261211210500` corre antes.
+
+**Decisión de Henry (16 dic), excepción a append-only.** Se edita
+`20261211210500` solo en sus dos bloques de ACL: la función se resuelve con
+`coalesce(to_regprocedure('public.…'), to_regprocedure('bob.…'))`, el REVOKE va
+sobre ese oid, y si no está en ninguno de los dos esquemas, la migración se
+para. El resto del archivo no cambia. En `public` (lab-02, model-01) hace lo
+mismo que antes. En `bob` (Febor, base vacía), `bob_migrador`, que es el dueño
+después del alta, revoca a todos los demás: A12 se mantiene. Los tests que
+llamaban a `public.bob_autobotz_record_verification` la llaman ahora en `bob`.
+
+**El sha256 cambia.** Antes:
+`ead78a42140f6eb5a5175e6cd970907798188cd48bd35b33708326f316674238`. Ahora:
+`d8bf7efd6b32f51a57c16340486197205bf2e0c926669db35d9c4832a39cd2d9`. lab-02,
+model-01 y CI ya tienen registrada la versión `20261211210500` con el valor
+anterior, y `resto` no la vuelve a aplicar. Nada se reaplica, pero la columna
+`sha256` de `bob.schema_migrations` deja de coincidir con el archivo en esas
+bases. Hoy ninguna comprobación compara esa columna.
+
+**Prerrequisito fuera de BOb-engine.** `20261209100000` necesita el rol
+`bob_evaluador`, que crea el alta de Bzzz (`bob_evaluador:1` en `bob.conf`,
+tarjeta BZZ-83). La base de Febor no lo tiene. Sin él, `resto` se para en
+`20261209100000` (a propósito: falla cerrada). Va antes de `resto`.
+
+**Abierto, solo documentado: lab-02 y model-01.** Con `20261121195000` en
+`install-chain.sha256` de `main`, `resto` se niega en una base cuya historia
+del CLI no la tiene («in the install chain and not applied: run step 1
+first»). Ahí `cadena` tampoco puede aplicarla: después del alta, `postgres` ya
+no tiene CREATE en `bob`. Es el «another path» que ya pedía la sección de
+Febor B6. No se arregla aquí.
+
+**Medido.** Stack propio `bob49` (supabase/postgres 17.6.1.136) armado desde
+una copia de `release/febor-v2`: `cadena` + alta + `resto` dan 34 y 24
+versiones, con máximos `20261121195000` y `20261201110000`, como en Febor.
+Después, con esta rama: el alta con `bob_evaluador`, `cadena` (sin cambios) y
+`resto`, que aplica las 14 en orden (`14 applied, 24 already recorded`).
+Resultado: Verify solo la ejecuta su dueño, y `owner-chain-check.mjs` no da
+hallazgos. Desde cero (`supabase db reset --no-seed` + `pnpm test`): manda el
+CI del PR, en PG 15. La corrida local en PG 17 se cortó a medias cuando se cayó
+Docker. Antes del corte, los tests de BObee fallaban con «Client has
+encountered a connection error», sin diagnosticar. Bob-New `38a3fb8`, con `npm test` y `BOB_REQUIRE_LIVE=1` contra la
+base de Febor ya actualizada: 588 pasan, 0 fallan.

@@ -1,0 +1,1 @@
+- fix(db): `main` trae `release/febor-v2` y `20261211210500` encuentra la función de verificación en `public` o en `bob` (F-101), así que `resto` aplica en Febor las 14 migraciones que le faltan y la cadena aplica también desde cero.
