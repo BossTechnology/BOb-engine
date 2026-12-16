@@ -529,7 +529,7 @@ describe('§8 · D-31 · a refusal is a row with its reason', () => {
     const r = await response(t, { type: 'action', autobotz_id: AB1 })
     await db.query(`
       WITH c AS MATERIALIZED (SELECT set_config('request.jwt.claims', $2, true) AS x)
-      SELECT public.bob_autobotz_record_verification($1, true, 'probe') FROM c`,
+      SELECT bob.bob_autobotz_record_verification($1, true, 'probe') FROM c`,
     [AB1, JSON.stringify({ org_id: TENANT_A })])
     return r
   }

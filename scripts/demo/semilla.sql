@@ -93,6 +93,30 @@ SELECT c.org_id, c.id, unnest(v.caps)
   ) v(clave, caps) ON v.clave = c.source_key
  WHERE (c.config ->> 'bob_demo') = 'true';
 
+-- D55-a: el interruptor de sentimiento está apagado si ninguna fila dice
+-- encendido. Encenderlo pide la referencia de la aceptación escrita del
+-- cliente y el claim de un admin, y el disparador anota el `sub` del claim
+-- como quien lo encendió. Esta es una caja de laboratorio con datos
+-- inventados, sin cliente y sin persona: la referencia lo dice, y el `sub`
+-- es un uuid que la semilla deriva de su propio nombre y de la organización
+-- (md5), no el de nadie. Se enciende en los canales
+-- demo que declaran orga_conversation, leídos de sus declaraciones. El claim
+-- vuelve a ser el de la organización sola justo después.
+SELECT set_config('request.jwt.claims',
+         json_build_object('org_id', current_setting('bob_demo.org'),
+                           'sub', md5(current_setting('bob_demo.org') || ' semilla demo')::uuid,
+                           'app_role', 'admin')::text, true);
+INSERT INTO bob.sentiment_switch AS s (org_id, channel_id, switched_on, acceptance_ref)
+SELECT k.org_id, k.channel_id, true, 'demo-laboratorio-sin-cliente'
+  FROM bob.channel_capabilities k
+  JOIN bob.channels c ON c.id = k.channel_id
+ WHERE k.capability = 'orga_conversation'
+   AND c.source_key LIKE 'demo-%' AND (c.config ->> 'bob_demo') = 'true'
+ON CONFLICT (org_id, channel_id) DO UPDATE
+   SET switched_on = true, acceptance_ref = EXCLUDED.acceptance_ref;
+SELECT set_config('request.jwt.claims',
+         json_build_object('org_id', current_setting('bob_demo.org'))::text, true);
+
 -- Quién está en cada canal (channel_actor_mix). Lo que no está, cuenta cero
 -- por declaración.
 INSERT INTO bob.channel_actor_mix AS m (org_id, channel_id, actor_type, present)
