@@ -1,0 +1,1 @@
+- feat(db): Sesiones de Hoy, Semana y Mes son las conversaciones atendidas y cerradas en el periodo, `bob.bob_sessions` (BOb-50 M5, F-110).

@@ -7329,7 +7329,7 @@ el significado. No se arregla aquí.
 sobre `response_time` juzga hoy la cantidad de respuestas por bucket, no su
 duración. Puede ser útil como volumen, pero no es lo que dice su nombre. Queda
 para decidir si la regla de anomalía de una duración usa el promedio, como el
-umbral. No se cambia aquí.
+umbral. No se cambia aquí. **Cerrado por F-111 (Henry, 16 dic: el promedio).**
 
 ## BOb-50 · 3.5 · Hora pico con días de la semana y zona horaria (16 dic)
 
@@ -7428,6 +7428,177 @@ otros stacks y la medida varía con la carga:
 El resto del costo es `bob_cell_state` de dos métricas (lee todas las
 proyecciones para el tráfico y la marca de agua del tenant). Falta medirlo sin
 carga y en la caja.
+
+## BOb-50 · M2 · `bob_cell_rollup` de un mes sin las celdas del mes (16 dic)
+
+Migración `20261216140000_cell_rollup_month.sql`. Test: `tests/rollup-month.test.mjs`.
+
+### F-109 · Después de F-102, el rollup de 31 días seguía pagando todas las celdas
+
+**Hallazgo.** En la caja del cliente, la vista «Este Mes» del tablero tarda unos
+6 s contra el corte de 5 s de bob-web. F-102 dejó el rollup en una pasada sobre
+las celdas, y las celdas son el costo: `bob_cell_state` arma una fila por
+(canal, métrica, actor, bucket de cinco minutos), cada terna declarada cruzada
+con los 8 928 buckets de 31 días, y cada una unida a los hechos, al tráfico y a
+las sondas. En la semilla demo estirada a 35 días (cinco canales, 416 553 filas
+de proyección) son 2 410 560 celdas a 31 días; en la caja, ~1,6 M (152 118 a 3
+días). `bob_cell_state` solo tarda 6,0 s a 31 días en esa base; el rollup de
+F-102, 8,3 s.
+
+**Causa, con EXPLAIN.** De los 8,3 s del rollup de F-102 a 31 días, el Function
+Scan de `bob_cell_state` (2,41 M filas) es casi todo; plegarlas es el resto. No
+es un índice ni un plan: es el tamaño de lo que se arma.
+
+**Cambio.** Sin cambio de contrato. CREATE OR REPLACE de `bob_cell_rollup` con la
+misma firma, columnas, SECURITY INVOKER, `search_path`, BEGIN ATOMIC y permisos.
+El rollup sigue leyendo `bob_cell_state`, pero dos buckets y no los 8 928 del
+mes; arma los pliegues que leía de ella así:
+- §3 pasos 1 a 3 (no aplica, no configurado, ausente declarado) no dependen del
+  bucket: `bob_cell_state` sobre el primer bucket del periodo da el pliegue de
+  cada terna, con sus motivos en orden. §3 sigue en un solo lugar.
+- Un bucket con fila es observado, con los motivos de su fila. Las filas se
+  agrupan por bucket como en `bob_cell_state` y después por hash según lo que
+  decide esos motivos (un cero, una fila sin sellar): primer bucket, suma,
+  provisional.
+- Un bucket sin fila es `not_observed` mientras la marca de agua lo sella y
+  `pending` después. Esas celdas solo importan en una terna sin ninguna fila en
+  el periodo: una terna con fila es observada, y el rollup no lee nada más de
+  una terna observada (per_channel y per_metric toman el rango 5 y solo unen
+  los motivos de ese rango). Para una terna sin filas, `bob_cell_state` sobre
+  el primer y el último bucket da todos los estados que alcanza, porque
+  `sealed_now` cambia una sola vez en el periodo. El pliegue pendiente queda
+  fechado en el último bucket y no en el primero sin sellar: solo el orden de
+  una lista de motivos pendientes podría verlo, y no puede (una terna cuyo
+  canal no declara lag está pendiente desde el primer bucket, así que
+  `lag_not_declared` va primero de todos modos, y la lista no tiene otro
+  motivo).
+- De `folded` en adelante, el cuerpo de F-102 sin cambios.
+
+Lo que el rollup hace por su cuenta: leer los hechos (las mismas fuentes que
+`bob_cell_state`) y los motivos de una fila observada (`none_observed`,
+`not_sealed`, `lag_not_declared`). La guarda es el test, que compara con la
+definición de F-102 sobre el `bob_cell_state` vigente: un cambio futuro de la
+celda que el rollup no siga sale ahí. Las guardas de una sola implementación
+siguen pasando (`tests/slice3-cell-state.test.mjs`, «one implementation, not
+four»; `tests/slice4-sentiment.test.mjs` 22e, `sentiment_switch_off` escrito en
+un solo lugar). Una primera versión copiaba las declaraciones de §3 en el
+rollup y las rompía; se descartó.
+
+**Equivalencia.** `tests/rollup-month.test.mjs` crea la definición de F-102,
+leída de su archivo, con otro nombre dentro de una transacción que se deshace,
+y compara las dos como bob_app con el claim de cada tenant, con EXCEPT ALL en
+los dos sentidos: 2 tenants × 3 a 5 selecciones × 9 periodos (alineados y no,
+sin ningún bucket, todo sellado, pasado de la marca de agua, dentro de un hueco
+de filas, cruzando el sello), primero en el mundo del Slice 3 y después con
+filas añadidas en la transacción (ceros, filas sin sellar, huecos, un canal sin
+`lag_seconds`). Exige que las celdas comparadas hayan pasado por cada estado y
+motivo que el rollup deriva solo. Visto fallar con seis sabotajes: sin el
+último bucket, sin `none_observed`, sin `lag_not_declared` en una fila, `max`
+en vez de `min` del primer bucket observado, el ausente tratado como terna viva,
+y los estados sin fila solo del primer bucket. También comprueba firma,
+SECURITY INVOKER, STABLE, `search_path` y permisos.
+
+**Medido en local** (stack propio del CLI, semilla demo estirada a 35 días,
+cinco canales, todos seleccionados, como bob_app con el claim; EXPLAIN ANALYZE
+del cuerpo con TIMING OFF, dos corridas). La máquina estaba compartida con
+otros stacks (carga 6 a 13):
+
+| Periodo | celdas | F-102 | F-109 |
+|---|---|---|---|
+| 3 días | 233 280 | 1,03 / 0,67 s | 0,21 / 0,26 s |
+| 7 días | 544 320 | 1,66 / 1,55 s | 0,35 / 0,32 s |
+| 31 días | 2 410 560 | 8,18 / 8,01 s | 1,42 / 1,15 s |
+
+La llamada a la función a 31 días, desde psql: 1,55 / 1,24 / 1,11 s.
+
+Lo que queda a 31 días: leer y agrupar las ~353 000 filas de hechos del periodo
+(~0,9 s) y la marca de agua del tenant (~0,19 s por cada una de las dos
+llamadas a `bob_cell_state`), que recorre toda la historia de las cinco
+proyecciones porque no hay índice en `source_watermark`; crece con la historia,
+no con el periodo, y también la paga `bob_cell_state` sola. No se indexa
+aquí: el alimentador reescribe `source_watermark` en cada corrida, y un índice
+sobre esa columna quitaría las actualizaciones HOT de las proyecciones. Falta
+medir en la caja.
+
+## BOb-50 · M5 · Sesiones: atendidas y cerradas en el periodo (16 dic)
+
+Spec: `docs/sesiones.md` (§2, §3 y §6 corregidos). Migración
+`20261216150000_sessions_attended_closed.sql`. Tests: `tests/sessions.test.mjs`.
+Va encima de #128 (`20261216130000`) y de M2 (`20261216140000`), que fusionan antes.
+
+### F-110 · Sesiones de Hoy, Semana y Mes son los cierres del periodo
+
+**Decisión (Henry, 16 dic, opción B).** Sesiones en un periodo = conversaciones
+atendidas y cerradas en él. Humano o IA, sin la cola, una vez aunque la atiendan
+dos; ARep no va aparte. «Ahora» sigue sin dato. La opción A (primera atención en
+el periodo) queda como meta de largo plazo. Responde las preguntas 1 a 3 de F-107.
+
+**La fuente.** YCloud (`ycloud-atencion`) manda un evento por conversación, al
+cierre (`atencion.conversacion.resuelta`, con id, `atencion.atiende` y la hora del
+paso a humano). El alimentador ya lo cuenta: un `resolved` del tipo de actor que
+cerró (`IA` → `asa`, `ASESOR` → `human`), en el bucket del cierre. Una llamada
+contestada del PBX es un `resolved` de `human`, una por llamada. No cambia el
+alimentador ni ninguna proyección.
+
+**Cambio.** Función nueva `bob.bob_sessions(org, canales[], desde, hasta)`: la
+fila de `resolved` de `bob_cell_row_total`, sin columna de métrica. Suma los
+cierres sobre los tipos de actor que pueden producirla y sobre canales y buckets;
+cada cierre es de un solo tipo de actor, así que una conversación cuenta una vez.
+Hereda del total de la fila el estado, los motivos (ausente no es cero, D-14), la
+marca provisional, la cobertura «n de m», el rechazo de una organización ajena
+(22023) y R7. Invoker, `BEGIN ATOMIC`, EXECUTE solo para `bob_app` y
+`authenticated`. No hay umbral sobre el total de Sesiones (el de `resolved` es por
+tipo de actor).
+
+**Lectura conservadora, pregunta abierta para Henry.**
+- «Cerrada» = `resolved`. `escalations` **no** se suma: por el contrato (§6.1),
+  el ASA que traspasa anota una `escalations` y el humano que cierra un
+  `resolved`; sumar las dos contaría la conversación dos veces. Pierde una
+  escalada que nunca se resuelve en el canal. En Febor no hay escaladas: los
+  cierres de `ycloud-atencion` y del PBX son todos `resolved`.
+- Un cierre repetido de la misma conversación (el tercero reenvía la
+  `resuelta`) cuenta dos veces: el alimentador deduplica las llamadas del PBX,
+  no los cierres de `ycloud-atencion`. No se ha visto en la caja.
+- Hoy Sesiones del periodo es igual al total de Resueltos. Si deben diferir
+  (p. ej. cierres por abandono), hace falta una fuente nueva.
+
+**Costo.** Lee `bob_cell_row_total`, que lee `bob_cell_state` entero para el
+periodo. En la caja, 3 días tardaban 709 ms (F-102); un Mes no se ha medido.
+
+## BOb-50 · M4 · Las anomalías sobre una duración juzgan el promedio (16 dic)
+
+Migración `20261216160000_anomaly_duration_mean.sql`. Tests:
+`tests/anomaly-duration-mean.test.mjs`. Va encima de #128 (`20261216130000`), M2
+(`20261216140000`) y M5 (`20261216150000`), que fusionan antes.
+
+### F-111 · Cambio de contrato: una regla de anomalía sobre una duración juzga el promedio en segundos
+
+**Decisión (Henry, 16 dic).** Las anomalías sobre métricas de duración usan el
+promedio, como el umbral de F-103. Cierra F-105.
+
+**Hallazgo.** `bob_anomaly_status` juzgaba el `value` de `bob_cell_state`, que para
+una celda de `proj_durations` es `n`. Una regla sobre `response_time` marcaba una
+ráfaga de respuestas rápidas y no veía un bucket lento.
+
+**Cambio de contrato.** Para una métrica cuya fuente en `bob.cell_catalog` es
+`proj_durations`, el valor juzgado, cada valor de la línea base y el valor que el
+evaluador escribe en `alert_log.value` son el promedio en segundos del bucket,
+`sum_ms / n / 1000`, de la misma fila que leyó la celda. Con `n = 0` o sin fila
+no hay promedio: la celda no se juzga (`not_evaluated`, motivo `no_samples`) y no
+entra en ninguna línea base. No es cero. El `min_abs_delta` de una regla sobre una
+duración se lee en segundos (`threshold_unit`). La estadística (mediana, MAD,
+`robust_z`) no cambia. `CREATE OR REPLACE` con la misma firma: el evaluador la
+sigue leyendo y los permisos se conservan.
+
+**Lo que no cambia.** Las métricas de conteo; `bob_cell_state` (para una duración
+sigue dando `n`) y todo lo que la lee; `health_latency` sigue contando muestras
+(F-104, abierto).
+
+**Reglas que ya existen.** Una regla de anomalía sobre una duración guardada antes
+se juzga ahora sobre el promedio; su `min_abs_delta`, si lo tiene, pasa a leerse
+en segundos. La migración no las toca. Para encontrarlas al instalar:
+`SELECT a.* FROM bob.anomaly_rules a JOIN bob.cell_catalog k ON k.metric =
+a.metric_id WHERE k.source = 'proj_durations';`
 
 ## BOb-50 · Los cierres repetidos de YCloud, a la vista (16 dic)
 
