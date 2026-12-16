@@ -14,7 +14,7 @@ import {
 } from './helpers/db.mjs'
 import {
   structuralFindings, projectionGrantFindings, aggregateLeakFindings,
-  truncateFindings, truncateDefaultFindings, constrainsTenant,
+  truncateFindings, truncateDefaultFindings, constrainsTenant, crossTenantKeyFindings,
 } from './helpers/rls.mjs'
 
 let db
@@ -457,6 +457,31 @@ describe('ID-12 · the tenancy suite detects what it claims to detect', () => {
           onPartition.some((f) => /partition of a projection/.test(f.finding)),
           'a partition that missed bob_grant_projection() went unreported',
         )
+      })
+    })
+
+    // F-99. A key from one tenant table to another that leaves org_id out lets
+    // a row of A name a row of B. The same key with org_id is not reported, and
+    // neither is a key to a table without org_id.
+    test(`a foreign key between tenant tables without org_id is reported (in ${s})`, async () => {
+      await probe(s, `
+        CREATE TABLE $S.meta_probe_parent (
+          id UUID NOT NULL, org_id UUID NOT NULL, PRIMARY KEY (id), UNIQUE (id, org_id));
+        CREATE TABLE $S.meta_probe_plain (id UUID PRIMARY KEY);
+        CREATE TABLE $S.meta_probe_single (
+          org_id UUID NOT NULL, parent_id UUID NOT NULL REFERENCES $S.meta_probe_parent (id),
+          plain_id UUID REFERENCES $S.meta_probe_plain (id));
+        CREATE TABLE $S.meta_probe_pair (
+          org_id UUID NOT NULL, parent_id UUID NOT NULL,
+          FOREIGN KEY (parent_id, org_id) REFERENCES $S.meta_probe_parent (id, org_id));
+        CREATE TABLE $S.meta_probe_swapped (
+          org_id UUID NOT NULL, parent_id UUID NOT NULL,
+          FOREIGN KEY (org_id, parent_id) REFERENCES $S.meta_probe_parent (id, org_id));`, async () => {
+        const hits = (await crossTenantKeyFindings(db)).filter((f) => f.table.startsWith('meta_probe_'))
+        assert.deepEqual(hits.map((f) => f.table).sort(), ['meta_probe_single', 'meta_probe_swapped'],
+          JSON.stringify(hits))
+        assert.match(hits.find((f) => f.table === 'meta_probe_single').finding,
+          new RegExp(`references ${s}\\.meta_probe_parent without org_id`))
       })
     })
   }

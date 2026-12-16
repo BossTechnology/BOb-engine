@@ -103,17 +103,19 @@ describe('SP-11 · the view of the two keys', () => {
     })
   })
 
-  // F-99. channel_capabilities checks org_id against the claim and channel_id
-  // against bob.channels, but not that the channel is the organization's. The
-  // view publishes only pairs where it is.
+  // F-99. channel_capabilities used to check org_id against the claim and
+  // channel_id against bob.channels, but not that the channel is the
+  // organization's. The composite key (channel_id, org_id) now refuses the
+  // crossed row at the table; the view still publishes only pairs where the
+  // channel is the organization's.
   test('a pair whose channel is another tenant\'s does not reach the view', async () => {
     await inTx(async () => {
       // Written as bob_app of tenant A would: A's claim, B's channel.
       await becomeRole('bob_app', TENANT_A)
       assert.equal(await refusal(`
         INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
-        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_B]), null,
-        'the crossed row could not be written as bob_app of tenant A')
+        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_B]), '23503',
+        'the composite key refuses the crossed row as bob_app of tenant A')
       await db.query('RESET ROLE')
 
       await becomeRole('bob_feeder')

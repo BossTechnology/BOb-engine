@@ -6634,6 +6634,102 @@ para Henry; no bloquea el paso.
 | ninguna tabla base, toda `v_ai_*` | sabotaje: `GRANT SELECT ON bob.proj_queue_snapshot TO bob_ai_ro` |
 | el paso se niega ante una tabla base legible | sabotaje: el fichero sin la comprobación da LOGIN y la prueba queda en rojo |
 
+## BOb-48 · F-99 · La tenancy de bob.channel_capabilities (13 dic)
+
+**F-99 · CERRADO en la tabla y en `v_feeder_channel_map`.** Lo trajo BOb-46
+(#119): `bob.channel_capabilities` tenía FK simples a `organizations` y a
+`channels`, y su política solo compara `org_id` con el claim. `bob_app` del
+tenant A podía escribir (A, canal de B, `orga_conversation`), y
+`v_feeder_channel_map`, que casa `capabilities` solo por `channel_id`, la
+publicaba como capacidad del canal de B.
+
+**Opción: FK compuesta, no política ni trigger.** La migración
+`20261213100000_channel_capabilities_tenant_fk.sql` cambia la FK simple a
+`channels` por `(channel_id, org_id) → bob.channels (id, org_id)`, ON DELETE
+CASCADE. Es el patrón de `member_refs_seen` (20261121140000, que creó el
+`UNIQUE (id, org_id)` de `channels` para eso). Por qué:
+- La FK ata a todos los roles: `bob_app`, `authenticated`, `service_role`, el
+  owner y las migraciones. Una política solo ata a los roles a los que aplica
+  la RLS, y un trigger se puede desactivar y repetiría lo que ya hace la FK.
+- Con la FK, los lectores que casan solo por `channel_id` (`bob_cell_state`,
+  los marcadores de Slice 7) quedan correctos sin tocarlos.
+- `v_feeder_channel_map` casa igual por (`channel_id`, `org_id`): no cambia
+  ningún resultado con la FK puesta, pero la vista dice de qué depende y la
+  prueba la fija sin la FK.
+
+**Datos existentes: falla, no borra.** Antes del `ALTER`, la migración cuenta
+las filas cruzadas. Si hay alguna, aborta con
+`F-99: bob.channel_capabilities holds N row(s) declaring a capability on
+another organization's channel`, el DETAIL con la primera (org_id, channel_id,
+organización del canal, capacidad) y el HINT `Nothing was changed…`. La
+transacción no deja nada a medias. El operador decide qué era cada fila, la
+corrige o la borra y corre la migración otra vez.
+
+**Pruebas** (`tests/tenancy.test.mjs`, «F-99»; ya corre en CI con
+`test:tenancy`, sin línea nueva en `ci.yml`). Verificadas en el CI de #121:
+Docker local no respondía en esta sesión. La columna dice qué pone cada prueba
+en rojo; los rojos sin la migración no se corrieron aparte.
+
+| Prueba | Rojo |
+|---|---|
+| `bob_app` de A no escribe (A, canal de B) | sin la migración: el INSERT pasa (lo que SP-11 de #119 reproducía) |
+| ni mueve una fila propia al canal de B (UPDATE) | sin la migración: el UPDATE pasa |
+| el owner tampoco: la FK ata a todos los roles | sin la migración: el INSERT pasa |
+| `v_feeder_channel_map` no da al canal de B la capacidad escrita bajo A | quitando la FK en la prueba, con la vista de 20261121200000: `capabilities` de B = `{orga_conversation}` |
+| la migración se detiene ante una fila cruzada, la nombra y no borra; sin ella, aplica | con la tabla de antes de la migración y una fila cruzada |
+| guard: toda FK entre dos tablas con `org_id` lleva `org_id → org_id`, salvo las de F-100 | descubre desde `pg_constraint`; `channel_capabilities` con la FK simple da rojo |
+
+`tests/tenancy-meta.test.mjs` prueba que el guard (`crossTenantKeyFindings`
+en `tests/helpers/rls.mjs`) se pone en rojo, en `public` y en `bob`: reporta
+una FK simple a una tabla con `org_id` y una compuesta que lleva `org_id` a
+otra columna, y no reporta la compuesta correcta ni una FK a una tabla sin
+`org_id`.
+
+El guard de `tests/slice2-schema.test.mjs` («no code path … derives
+capabilities from channel_type») parte cada archivo por `;`. `tenancy.test.mjs`
+no usaba punto y coma, así que todo el archivo contaba como una sola
+sentencia con `channel_capabilities` y el `channel_type` de un INSERT de ID-10.
+Ese INSERT termina ahora en `;`, y el guard queda igual.
+
+**Con #119.** SP-11 «a pair whose channel is another tenant's does not reach
+the view» exige que `bob_app` de A **pueda** escribir la fila cruzada
+(`refusal(...) === null`). Con esta FK la escritura falla con `23503` y esa
+prueba queda en rojo. Al traer `main` con #119 fusionado, esa aserción pasa a
+esperar `23503`; la vista sigue cerrada por su `JOIN`.
+
+**F-100 · ABIERTO · otras FK entre tablas de tenant sin `org_id`.** El guard
+nuevo descubre el mismo hueco de F-99 en otras tablas. No se cierran aquí: la
+lista de abajo es la de hoy, `F100_OPEN` en `tests/tenancy.test.mjs`, y solo
+puede encogerse (una FK nueva sin `org_id` da rojo, y una de la lista que ya
+no aparece también, para que se borre su línea).
+
+Hoy son 23 FK, todas en `bob`, todas de una sola columna hacia una tabla que
+también tiene `org_id`:
+
+- **Proyecciones** (las escribe solo `bob_feeder`, PR-4; `bob_app` solo lee):
+  `proj_actor_metrics` (`channel_id`, y `actor_type` hacia `actors`),
+  `proj_channel_health`, `proj_detections`, `proj_durations`,
+  `proj_metric_counts`, `proj_queue_snapshot`, `proj_rum_signals` y
+  `proj_sentiment` (`channel_id` → `channels`).
+- **Configuración y registros** (tablas que no son proyecciones; los grants de
+  `bob_app` en §10 dan escritura sobre ellas):
+  `channel_actor_mix.channel_id` → `channels` (alimenta `actor_types` en
+  `v_feeder_channel_map`, la misma vista de F-99);
+  `actor_channel_skills` (`actor_id` → `actors`, `channel_id` → `channels`);
+  `actor_shifts.actor_id`, `actor_external_refs.actor_id` y
+  `actor_ref_history.actor_id` → `actors`; `bobee_conversations.user_id` →
+  `users`; `alerts.rule_id` → `notification_rules`;
+  `notification_log.alert_id` → `alerts`; `anomalies.parent_id` →
+  `anomalies`; `alert_log.anomaly_rule_id` → `anomaly_rules`;
+  `response_rules` (`threshold_id`, `anomaly_rule_id`, `text_rule_id`).
+
+Cerrar cada una pide un `UNIQUE (id, org_id)` en la tabla referida (donde no
+lo hay), comprobar en la caja que no hay filas cruzadas y la FK compuesta, como
+aquí. Va en tarjetas aparte, con prioridad para `channel_actor_mix` y
+`actor_channel_skills`, que `bob_app` escribe y el alimentador lee. Las FK que
+una partición hereda no se cuentan dos veces: el guard ignora las que tienen
+`conparentid`.
+
 ## BOb-46 · T-6 · La vista de las dos llaves: bob.v_feeder_orga_channels (12 dic)
 
 **Qué.** Spec del productor (`docs/slice-4-sentiment-producer.md`) §4.3, SQ-4.
@@ -6701,6 +6797,7 @@ archivo nuevo. Va después del paso de `tests/slice4-sentiment.test.mjs`:
 ```
 
 **F-99 · ABIERTO · `channel_capabilities` no ata el canal a la organización.**
+*(Actualización 13 dic: cerrado por #121, ver «BOb-48 · F-99» más arriba; el texto de abajo es el estado en #119.)*
 Visto en la revisión de #119. `bob.channel_capabilities` tiene FK simples a
 `organizations` y a `channels`, sin FK compuesta, y su política RLS solo
 compara `org_id` con el claim. Por eso `bob_app` (o `authenticated`) del
