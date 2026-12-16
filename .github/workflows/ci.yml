@@ -207,6 +207,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/threshold-peak-days-timezone.test.mjs
+      - name: BOb-50 M5 · Sesiones in a period, conversations attended and closed, as bob_app
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/sessions.test.mjs
       - name: Slice 8 phase 1 · named anomalies over the sealed observed cells, judged in the same bob_evaluate
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
