@@ -699,7 +699,8 @@ describe('§5 · bob_evaluate runs both halves in one statement', () => {
       await cells(Array.from({ length: 15 * DAY }, (_, k) => [k - 14 * DAY, 9 + (k % 3)]))
       await db.query(`SET LOCAL track_functions = 'all'`)
       const calls = async () => (await db.query(`SELECT coalesce(sum(calls), 0)::int AS n
-        FROM pg_stat_xact_user_functions WHERE schemaname = 'bob' AND funcname = 'bob_cell_state'`)).rows[0].n
+        FROM pg_stat_xact_user_functions
+         WHERE funcid = 'bob.bob_cell_state(uuid, uuid[], timestamptz, timestamptz)'::regprocedure`)).rows[0].n
       const before = await calls()
       await evaluate(DAY)
       const [s, ...more] = await stateRows(r)
