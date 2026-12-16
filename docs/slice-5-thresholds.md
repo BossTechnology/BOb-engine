@@ -128,6 +128,8 @@ time since the breach. Its recovery dwell does not advance.
 **Peak windows (S9).** With `peak_mode = 'manual'`, a bucket inside one of the
 `peak_windows` is evaluated and its state moves, but no alert or intention is
 written. The output says `suppressed_peak_window`. The cell paints the same.
+Since BOb-50 3.5 the windows have optional days and are read in the
+threshold's `peak_timezone` (default UTC): `docs/hora-pico.md`.
 
 ## 5 · The breach, for display and for evaluation (10 Nov ruling 1, S8, S11)
 

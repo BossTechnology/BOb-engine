@@ -59,6 +59,7 @@ Términos del proyecto y su significado exacto. Úsalos en código, commits, doc
 | `blend_partial` | En el rollup de sentimiento, los canales que el peso no pudo mezclar en todo el marco (por ejemplo, sin `meca_rum`). | Spec Slice 4 §3.3 |
 | Sesión | Una conversación que un agente, humano o ASA, está atendiendo (Henry, 16 dic). Cuenta conversaciones, no agentes; la cola no cuenta; una conversación es una aunque la atiendan dos. En Hoy, Semana y Mes, propuesta: las atendidas por primera vez en el periodo. Sin cifra todavía: el alimentador no sabe qué conversaciones están abiertas y atendidas. | `docs/sesiones.md` (F-107) |
 | Unidad del umbral (`threshold_unit`) | En qué se escribe y se compara el límite de una métrica: `seconds` o `count`. Una duración (`response_time`, `interaction_duration`) compara el promedio del bucket en segundos, `sum_ms / n / 1000`; sin muestras no hay promedio y el umbral dice `no_samples`. No es el `value` de la celda, que para una duración es `n`. | `bob.cell_catalog`; `docs/umbral-duracion.md` (F-103) |
+| Hora pico (*peak window*) | Ventana `[start, end)` en hora local de `threshold_configs.peak_timezone` (UTC por defecto), en sus `days` ISO (1 = lunes; sin la llave, todos). Dentro, el umbral se evalúa pero no escribe alerta ni intención (`suppressed_peak_window`). Una ventana que cruza la medianoche es del día en que empieza. `observed` no tiene soporte. | `docs/hora-pico.md` (F-106) |
 
 ## Fuera de alcance
 Lo que este proyecto explícitamente NO hace.
