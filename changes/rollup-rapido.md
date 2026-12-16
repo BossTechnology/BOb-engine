@@ -1,0 +1,1 @@
+- perf(db): `bob_cell_rollup` lee las celdas una sola vez y arma los motivos con `array_agg` en vez de una subconsulta correlacionada por grupo; mismo resultado fila a fila y su costo queda en el de `bob_cell_state` (F-102).
