@@ -1,0 +1,1 @@
+- docs: spec de Sesiones (conversaciones que atiende un humano o ASA, sin la cola), qué puede contar hoy el alimentador y qué mostrar en Hoy, Semana y Mes; sin código (BOb-50, F-107).
