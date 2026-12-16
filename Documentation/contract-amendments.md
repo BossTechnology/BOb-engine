@@ -7428,3 +7428,99 @@ otros stacks y la medida varía con la carga:
 El resto del costo es `bob_cell_state` de dos métricas (lee todas las
 proyecciones para el tráfico y la marca de agua del tenant). Falta medirlo sin
 carga y en la caja.
+
+## BOb-50 · M2 · `bob_cell_rollup` de un mes sin las celdas del mes (16 dic)
+
+Migración `20261216140000_cell_rollup_month.sql`. Test: `tests/rollup-month.test.mjs`.
+
+### F-109 · Después de F-102, el rollup de 31 días seguía pagando todas las celdas
+
+**Hallazgo.** En la caja del cliente, la vista «Este Mes» del tablero tarda unos
+6 s contra el corte de 5 s de bob-web. F-102 dejó el rollup en una pasada sobre
+las celdas, y las celdas son el costo: `bob_cell_state` arma una fila por
+(canal, métrica, actor, bucket de cinco minutos), cada terna declarada cruzada
+con los 8 928 buckets de 31 días, y cada una unida a los hechos, al tráfico y a
+las sondas. En la semilla demo estirada a 35 días (cinco canales, 416 553 filas
+de proyección) son 2 410 560 celdas a 31 días; en la caja, ~1,6 M (152 118 a 3
+días). `bob_cell_state` solo tarda 6,0 s a 31 días en esa base; el rollup de
+F-102, 8,3 s.
+
+**Causa, con EXPLAIN.** De los 8,3 s del rollup de F-102 a 31 días, el Function
+Scan de `bob_cell_state` (2,41 M filas) es casi todo; plegarlas es el resto. No
+es un índice ni un plan: es el tamaño de lo que se arma.
+
+**Cambio.** Sin cambio de contrato. CREATE OR REPLACE de `bob_cell_rollup` con la
+misma firma, columnas, SECURITY INVOKER, `search_path`, BEGIN ATOMIC y permisos.
+El rollup ya no llama a `bob_cell_state`; arma los pliegues que leía de ella
+desde mucho menos:
+- No aplica, no configurado y ausente declarado no dependen del bucket (§3
+  pasos 1 a 3): un pliegue por terna, en el primer bucket del periodo; el
+  ausente suma 0.
+- Un bucket con fila es observado, con los motivos de su fila. Las filas se
+  agrupan por hash según lo que decide esos motivos (un cero, una fila sin
+  sellar): primer bucket, suma, provisional.
+- Un bucket sin fila es `not_observed` mientras la marca de agua lo sella y
+  `pending` después. Esas celdas solo importan en una terna sin ninguna fila en
+  el periodo: una terna con fila es observada, y el rollup no lee nada más de
+  una terna observada (per_channel y per_metric toman el rango 5 y solo unen
+  los motivos de ese rango). Para una terna sin filas, sus pliegues son el
+  primer bucket (`no_liveness` si está sellado) y el primer bucket sin sellar
+  (`not_sealed` o `lag_not_declared`); `sealed_now` cambia una sola vez en el
+  periodo, y se juzga con la misma prueba que `bob_cell_state`.
+- Tráfico, sondas y `liveness_source` no se leen: el rollup nunca los usó. Las
+  declaraciones y los hechos son los de `bob_cell_state` (D55-a,
+  `20261130100100`) tal cual; de `folded` en adelante, el cuerpo de F-102 sin
+  cambios.
+
+**Cambio de contrato, por confirmar por Henry.** El Slice 3 §7 y el contrato
+(F-31, «one implementation») dicen que `bob_cell_rollup` es «§6, over
+`bob_cell_state`», y `tests/slice3-cell-state.test.mjs` («one implementation,
+not four») lo exigía por `pg_depend`. Ya no es así: el rollup lleva una segunda
+copia de la regla de la celda (las declaraciones de §3 tal cual y el paso 4
+plegado). Se quitó el rollup de esa lista en ese test, con una nota; las vistas
+por actor y la de BObee siguen exigidas, y el rollup sigue descubierto por el
+test de BEGIN ATOMIC porque lee el catálogo. La guarda de la copia es
+`tests/rollup-month.test.mjs`: compara con la definición de F-102, que pliega el
+`bob_cell_state` vigente, así que un cambio futuro de la celda que el rollup no
+siga sale ahí. Sin este cambio no hay forma de bajar de 2 s: `bob_cell_state`
+de 31 días tarda 6,0 s en local y, por la escala de F-102, ~2,8 s en la caja.
+Alternativa si Henry prefiere no tener la copia: que el rollup tome los pasos
+1 a 3 de `bob_cell_state` sobre el primer bucket del periodo (+~0,2 s por la
+marca de agua) y solo el paso 4 quede plegado aquí.
+Con #128 (F-108) ya en `main`, la firma de cuatro argumentos de
+`bob_cell_state` es la de cinco con NULL; el rollup no depende de ella.
+
+**Equivalencia.** `tests/rollup-month.test.mjs` crea la definición de F-102,
+leída de su archivo, con otro nombre dentro de una transacción que se deshace,
+y compara las dos como bob_app con el claim de cada tenant, con EXCEPT ALL en
+los dos sentidos: 2 tenants × 3 a 5 selecciones × 9 periodos (alineados y no,
+sin ningún bucket, todo sellado, pasado de la marca de agua, dentro de un hueco
+de filas, cruzando el sello), primero en el mundo del Slice 3 y después con
+filas añadidas en la transacción (ceros, filas sin sellar, huecos, un canal sin
+`lag_seconds`). Exige que las celdas comparadas hayan pasado por cada estado y
+motivo que el rollup deriva solo. Visto fallar con seis sabotajes: sin el
+segundo candidato del sello, sin el pliegue pendiente, sin `none_observed`, sin
+`lag_not_declared`, `max` en vez de `min` del primer bucket observado, y otro
+motivo para el ausente. También comprueba firma, SECURITY INVOKER, STABLE,
+`search_path`, permisos y que el cuerpo ya no llama a `bob_cell_state`.
+
+**Medido en local** (stack propio del CLI, semilla demo estirada a 35 días,
+cinco canales, todos seleccionados, como bob_app con el claim; EXPLAIN ANALYZE
+del cuerpo con TIMING OFF, dos corridas). La máquina estaba compartida con
+otros stacks:
+
+| Periodo | celdas | F-102 | F-109 |
+|---|---|---|---|
+| 3 días | 233 280 | 0,92 / 0,73 s | 0,18 / 0,18 s |
+| 7 días | 544 320 | 1,45 / 1,26 s | 0,22 / 0,38 s |
+| 31 días | 2 410 560 | 8,26 / 8,50 s | 1,07 / 1,07 s |
+
+La llamada a la función a 31 días, desde psql: 0,98 / 1,02 / 1,01 s.
+
+Lo que queda a 31 días: leer y agrupar las ~353 000 filas de hechos del periodo
+(~0,9 s) y la marca de agua del tenant (~0,19 s), que recorre toda la historia
+de las cinco proyecciones porque no hay índice en `source_watermark`; crece con
+la historia, no con el periodo, y también la paga `bob_cell_state`. No se indexa
+aquí: el alimentador reescribe `source_watermark` en cada corrida, y un índice
+sobre esa columna quitaría las actualizaciones HOT de las proyecciones. Falta
+medir en la caja.
