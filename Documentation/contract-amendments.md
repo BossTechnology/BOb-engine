@@ -7021,6 +7021,11 @@ nuevo descubre el mismo hueco de F-99 en otras tablas. No se cierran aquí: la
 lista de abajo es la de hoy, `F100_OPEN` en `tests/tenancy.test.mjs`, y solo
 puede encogerse (una FK nueva sin `org_id` da rojo, y una de la lista que ya
 no aparece también, para que se borre su línea).
+`sentiment_switch_channel_id_fkey` (`bob.sentiment_switch`, D55, viene de
+`release/febor-v2` con BOb-49) entra en la lista, pero no es un hueco: el
+trigger `bob.sentiment_switch_stamp` comprueba (`org_id`, `channel_id`) y
+rechaza un canal de otra organización con 23503 (`ba01a17`, revisión de #84,
+Low 5). Lo fija el test 22f de `tests/slice4-sentiment.test.mjs`.
 
 Hoy son 23 FK, todas en `bob`, todas de una sola columna hacia una tabla que
 también tiene `org_id`:
