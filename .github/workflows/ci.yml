@@ -191,6 +191,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice5-thresholds.test.mjs
+      - name: BOb-50 0.2 · a duration threshold compares the mean in seconds, not the number of samples
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/threshold-duration-mean.test.mjs
       - name: Slice 8 phase 1 · named anomalies over the sealed observed cells, judged in the same bob_evaluate
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres

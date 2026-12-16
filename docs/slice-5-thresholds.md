@@ -118,6 +118,7 @@ reason** in the function's output and moves no state:
 | `not_observed` | `not_observed` | absent is not zero: neither a breach nor a recovery |
 | `not_configured` | `not_configured` | e.g. «Unfounded claims» with no ground truth (§6.1): the row renders absent and is never evaluated |
 | `not_applicable`, `off_shift` | the cell's own | |
+| a duration cell with no samples (`n = 0`, or no row) | `no_samples` | no mean, not zero (BOb-50 0.2, `docs/umbral-duracion.md`) |
 | `peak_mode = 'observed'` | `peak_observed_unsupported` | needs history, v1.1 (S9) |
 
 **Absent cells do not end a breach.** A breached subject whose next bucket is

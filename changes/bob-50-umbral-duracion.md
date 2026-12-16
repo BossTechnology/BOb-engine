@@ -1,0 +1,1 @@
+- fix(db): un umbral sobre una duración compara el promedio en segundos, no la cantidad de muestras; sin muestras no se evalúa (BOb-50 0.2, F-103).
