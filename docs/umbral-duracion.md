@@ -49,7 +49,7 @@ duración su `value` sigue siendo `n`.
 | `bob_cell_rollup`, `bob_cell_row_total` | `bob_cell_state` | No: suman `n` |
 | `bob_actor_cell_state`, `bob_actor_unattributed`, `bob_cell_markers`, `bob_cell_detail`, `bob_cell_alerts` | `bob_cell_state` | No |
 | `bob_ai_cell_state` (BObee) | `bob_cell_state` | No |
-| `bob_anomaly_status` (anomalías) | `bob_cell_state` | No: juzga `n`. Abierto, F-105 |
+| `bob_anomaly_status` (anomalías) | `bob_cell_state` | Sí, desde BOb-50 M4 (F-111): juzga el promedio en segundos, y su línea base también. Cerraba F-105 |
 | Pantallas de Bob-New | `bob_threshold_status` y `bob_cell_state` | Umbrales: el valor de una duración ahora es segundos (ticket 0.3) |
 
 Fuera de este ticket, anotado: `health_latency` tiene el mismo defecto (su valor

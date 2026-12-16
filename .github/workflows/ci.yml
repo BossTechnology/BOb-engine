@@ -211,6 +211,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/sessions.test.mjs
+      - name: BOb-50 M4 · an anomaly on a duration judges the mean in seconds, its baseline too
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/anomaly-duration-mean.test.mjs
       - name: Slice 8 phase 1 · named anomalies over the sealed observed cells, judged in the same bob_evaluate
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres

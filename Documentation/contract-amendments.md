@@ -7329,7 +7329,7 @@ el significado. No se arregla aquí.
 sobre `response_time` juzga hoy la cantidad de respuestas por bucket, no su
 duración. Puede ser útil como volumen, pero no es lo que dice su nombre. Queda
 para decidir si la regla de anomalía de una duración usa el promedio, como el
-umbral. No se cambia aquí.
+umbral. No se cambia aquí. **Cerrado por F-111 (Henry, 16 dic: el promedio).**
 
 ## BOb-50 · 3.5 · Hora pico con días de la semana y zona horaria (16 dic)
 
@@ -7564,4 +7564,39 @@ tipo de actor).
 
 **Costo.** Lee `bob_cell_row_total`, que lee `bob_cell_state` entero para el
 periodo. En la caja, 3 días tardaban 709 ms (F-102); un Mes no se ha medido.
+
+## BOb-50 · M4 · Las anomalías sobre una duración juzgan el promedio (16 dic)
+
+Migración `20261216160000_anomaly_duration_mean.sql`. Tests:
+`tests/anomaly-duration-mean.test.mjs`. Va encima de #128 (`20261216130000`), M2
+(`20261216140000`) y M5 (`20261216150000`), que fusionan antes.
+
+### F-111 · Cambio de contrato: una regla de anomalía sobre una duración juzga el promedio en segundos
+
+**Decisión (Henry, 16 dic).** Las anomalías sobre métricas de duración usan el
+promedio, como el umbral de F-103. Cierra F-105.
+
+**Hallazgo.** `bob_anomaly_status` juzgaba el `value` de `bob_cell_state`, que para
+una celda de `proj_durations` es `n`. Una regla sobre `response_time` marcaba una
+ráfaga de respuestas rápidas y no veía un bucket lento.
+
+**Cambio de contrato.** Para una métrica cuya fuente en `bob.cell_catalog` es
+`proj_durations`, el valor juzgado, cada valor de la línea base y el valor que el
+evaluador escribe en `alert_log.value` son el promedio en segundos del bucket,
+`sum_ms / n / 1000`, de la misma fila que leyó la celda. Con `n = 0` o sin fila
+no hay promedio: la celda no se juzga (`not_evaluated`, motivo `no_samples`) y no
+entra en ninguna línea base. No es cero. El `min_abs_delta` de una regla sobre una
+duración se lee en segundos (`threshold_unit`). La estadística (mediana, MAD,
+`robust_z`) no cambia. `CREATE OR REPLACE` con la misma firma: el evaluador la
+sigue leyendo y los permisos se conservan.
+
+**Lo que no cambia.** Las métricas de conteo; `bob_cell_state` (para una duración
+sigue dando `n`) y todo lo que la lee; `health_latency` sigue contando muestras
+(F-104, abierto).
+
+**Reglas que ya existen.** Una regla de anomalía sobre una duración guardada antes
+se juzga ahora sobre el promedio; su `min_abs_delta`, si lo tiene, pasa a leerse
+en segundos. La migración no las toca. Para encontrarlas al instalar:
+`SELECT a.* FROM bob.anomaly_rules a JOIN bob.cell_catalog k ON k.metric =
+a.metric_id WHERE k.source = 'proj_durations';`
 
