@@ -79,34 +79,50 @@ BEGIN
 END $$;
 -- <<< mutative-grant
 
--- Every holder but the owner, discovered from the function's ACL.
+-- Every holder but the owner, discovered from the function's ACL. The
+-- function is found where it is: in public where the install chain left it
+-- (lab-02, model-01), in bob where 20261121195000 moved it (Febor's B6, a box
+-- installed from the empty base). BOb-49, F-101.
 DO $$
-DECLARE r record;
+DECLARE
+  f regprocedure := coalesce(
+    to_regprocedure('public.bob_autobotz_record_verification(uuid,boolean,text)'),
+    to_regprocedure('bob.bob_autobotz_record_verification(uuid,boolean,text)'));
+  r record;
 BEGIN
+  IF f IS NULL THEN
+    RAISE EXCEPTION 'bob_autobotz_record_verification(uuid, boolean, text) is in neither public nor bob';
+  END IF;
   FOR r IN
     SELECT DISTINCT CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(g.rolname) END AS who
       FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
       LEFT JOIN pg_roles g ON g.oid = a.grantee
-     WHERE p.oid = 'public.bob_autobotz_record_verification(uuid,boolean,text)'::regprocedure
+     WHERE p.oid = f
        AND a.grantee <> p.proowner AND a.privilege_type = 'EXECUTE'
   LOOP
-    EXECUTE format('REVOKE EXECUTE ON FUNCTION '
-      'public.bob_autobotz_record_verification(uuid, boolean, text) FROM %s', r.who);
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM %s', f, r.who);
   END LOOP;
 END $$;
 
 -- >>> record-verification
 DO $$
-DECLARE holders text;
+DECLARE
+  f regprocedure := coalesce(
+    to_regprocedure('public.bob_autobotz_record_verification(uuid,boolean,text)'),
+    to_regprocedure('bob.bob_autobotz_record_verification(uuid,boolean,text)'));
+  holders text;
 BEGIN
+  IF f IS NULL THEN
+    RAISE EXCEPTION 'bob_autobotz_record_verification(uuid, boolean, text) is in neither public nor bob';
+  END IF;
   SELECT string_agg(coalesce(g.rolname, 'PUBLIC'), ', ' ORDER BY coalesce(g.rolname, 'PUBLIC')) INTO holders
     FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
     LEFT JOIN pg_roles g ON g.oid = a.grantee
-   WHERE p.oid = 'public.bob_autobotz_record_verification(uuid,boolean,text)'::regprocedure
+   WHERE p.oid = f
      AND a.grantee <> p.proowner AND a.privilege_type = 'EXECUTE';
   IF holders IS NOT NULL THEN
-    RAISE EXCEPTION 'Still able to execute public.bob_autobotz_record_verification: %. '
-      'Verifying is the owner''s (A12); the grant must be revoked by its grantor', holders;
+    RAISE EXCEPTION 'Still able to execute %: %. '
+      'Verifying is the owner''s (A12); the grant must be revoked by its grantor', f, holders;
   END IF;
 END $$;
 -- <<< record-verification
