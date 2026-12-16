@@ -167,6 +167,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/sentiment-panel-single-pass.test.mjs
+      - name: F-109 · bob_cell_rollup without the frame's cells returns the F-102 rollup row for row
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/rollup-month.test.mjs
       - name: P5 §6.3 · three roles, bob_ai_ro reads views only, no egress; the box check of objection 3
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
@@ -203,6 +207,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/threshold-peak-days-timezone.test.mjs
+      - name: BOb-50 M5 · Sesiones in a period, conversations attended and closed, as bob_app
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/sessions.test.mjs
       - name: BOb-50 M4 · an anomaly on a duration judges the mean in seconds, its baseline too
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
