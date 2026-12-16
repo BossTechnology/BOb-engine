@@ -1,0 +1,1 @@
+- fix(db): una regla de anomalía sobre una duración juzga el promedio en segundos, también en su línea base; sin muestras no se juzga (BOb-50 M4, F-111).
