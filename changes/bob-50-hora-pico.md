@@ -1,0 +1,1 @@
+- feat(db): la hora pico de un umbral tiene días de la semana y zona horaria; las ventanas guardadas siguen igual, en UTC y todos los días (BOb-50 3.5, F-106).

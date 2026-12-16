@@ -7330,3 +7330,37 @@ sobre `response_time` juzga hoy la cantidad de respuestas por bucket, no su
 duración. Puede ser útil como volumen, pero no es lo que dice su nombre. Queda
 para decidir si la regla de anomalía de una duración usa el promedio, como el
 umbral. No se cambia aquí.
+
+## BOb-50 · 3.5 · Hora pico con días de la semana y zona horaria (16 dic)
+
+Spec: `docs/hora-pico.md`. Migraciones `20261216120000_peak_days_timezone.sql` y
+`20261216120100_threshold_status_peak_local.sql`. Tests:
+`tests/threshold-peak-days-timezone.test.mjs`. Va encima de 0.2.
+
+### F-106 · Las ventanas de hora pico tienen días y zona horaria
+
+**Hallazgo.** Una ventana manual era solo inicio y fin, en UTC, todos los días.
+El demo deja elegir días y piensa en la hora local («9–11 y 14–16»). En Bogotá,
+una ventana de 9 a 11 había que escribirla 14:00–16:00, y no había forma de
+dejar fuera el fin de semana.
+
+**Cambio de contrato.** Columna nueva `threshold_configs.peak_timezone` (IANA,
+`NOT NULL DEFAULT 'UTC'`, revisada por un trigger contra `pg_timezone_names`) y
+llave opcional `days` en cada ventana (días ISO 1–7, sin repetir, no vacía; sin
+la llave, todos). Un bucket está en hora pico si su inicio en hora local cae en
+`[start, end)` en uno de los días; una ventana que cruza la medianoche es del día
+en que empieza. Se sigue el horario de verano de la zona. `bob_peak_windows_valid`
+se amplía (sigue `IMMUTABLE`, sigue en el CHECK de F-54). `observed` sigue sin
+soporte (`peak_observed_unsupported`).
+
+**Lo guardado sigue igual.** Sin `days` y con `UTC`, la expresión es la de antes.
+La migración revisa cada fila con el validador nuevo y detiene la instalación si
+alguna no pasa. Medido: cadena hasta 0.2, tres umbrales en formato viejo con
+respuesta y un día de buckets sellados; después de aplicar 3.5, los 2592 estados
+de `bob_threshold_status` son idénticos (408 en hora pico), todos los umbrales en
+`UTC`, y `bob_evaluate_at` y `bob_evaluate` corren. Sin las dos migraciones, 15
+de los 19 tests nuevos fallan.
+
+**Para Bob-New.** La pantalla de Umbrales escribe `peak_timezone` y `days`. Los
+permisos de `bob_app` sobre `threshold_configs` son de tabla, así que la columna
+nueva ya le llega.
