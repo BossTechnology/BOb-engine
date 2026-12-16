@@ -1154,7 +1154,10 @@ describe('F-62 · MECA derives no state from RUM', () => {
           VALUES ($1, $2, 'rage_click', $3, 2, 5, true, now(), 'slice4-test')`, [TENANT_A, ch, b])
       }
       await db.query('GRANT bob_ai_ro TO current_user')
-      const r = await as('bob_ai_ro', { org_id: TENANT_A }, `SELECT channel_id, bucket_start, state, value
+      // Since BOb-39 the v_ai_* views read the tenant from bob.ai_org(), which
+      // wants this transaction's seal in the claim (bobee-inference §6.1).
+      const { rows: [{ seal }] } = await db.query('SELECT bob.ai_tx_seal() AS seal')
+      const r = await as('bob_ai_ro', { org_id: TENANT_A, bob_tx: seal }, `SELECT channel_id, bucket_start, state, value
         FROM bob.v_ai_cell_state WHERE metric = 'meca' AND channel_id = ANY ($1::uuid[])`, [[CHAT, WEBSITE, WHATSAPP]])
       assert.equal(r.error, null, r.error?.message)
       assert.ok(r.rows.length > 0, 'BObee\'s view returned no MECA cell')
