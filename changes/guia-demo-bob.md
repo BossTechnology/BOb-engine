@@ -1,0 +1,1 @@
+- docs(demo): guía madre del demo de BOb en `docs/demo-bob/`, con sus 315 funciones y la especificación visual.
