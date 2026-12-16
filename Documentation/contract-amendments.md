@@ -7275,3 +7275,58 @@ abiertas y atendidas, que necesita un hecho de toma y suelta en `bzzz-vecinos`
 por primera vez en el periodo, contadas en el bucket de la primera atención, que
 se suma sin contar dos veces. Hasta entonces la casilla dice que no hay dato;
 nunca 0 (D-14).
+
+## BOb-50 · 0.2 · El umbral de duración compara el promedio (16 dic)
+
+Spec: `docs/umbral-duracion.md`. Migración `20261216110000_threshold_duration_mean.sql`.
+Tests: `tests/threshold-duration-mean.test.mjs`.
+
+### F-103 · Cambio de contrato: el valor de un umbral de duración es el promedio en segundos
+
+**Hallazgo.** `bob_threshold_status` comparaba el `value` de `bob_cell_state`, que
+para una celda de `proj_durations` es `n`, la cantidad de muestras. Un límite de
+30 en `response_time` se incumplía con 31 respuestas rápidas y no con una sola
+lenta. Visto fallar con la cadena sin `20261216110000`: 100 respuestas de 2 s
+daban `breach` con valor 100; 1 de 120 s, `ok` con valor 1.
+
+**Cambio de contrato.** Para una métrica cuya fuente en `bob.cell_catalog` es
+`proj_durations`, el valor que compara un umbral, y que el evaluador escribe en
+`alert_log.value`, es `sum_ms / n / 1000`: el promedio en segundos del bucket,
+de la misma fila que leyó la celda. Con `n = 0` o sin fila no hay promedio: el
+umbral da `not_evaluated` con el motivo nuevo `no_samples`; no es cero y no
+dispara ningún límite. La unidad queda escrita en la columna nueva
+`bob.cell_catalog.threshold_unit` (`seconds` o `count`; `NULL` solo con fuente
+`none`), que `bob_app` lee. El `trigger_level` de una respuesta va en esa misma
+unidad.
+
+**Lo que no cambia.** `bob_cell_state` sigue dando `n` para una duración, y con
+él el rollup, el total de la fila, las celdas por actor, los marcadores, el
+detalle, la lectura de BObee y la línea base de anomalías. La tabla de lectores
+está en la spec, §3.
+
+**Umbrales que ya existen.** Un umbral de duración guardado antes de esta
+migración se escribió contra una cantidad de muestras y ahora se lee en
+segundos. La migración no los toca. La consulta para encontrarlos, con sus
+respuestas, está en la spec, §4; revisarlos al instalar. Febor corre `2d96ecb`
+y no recibe esto antes de la demo; entra con una instalación firmada nueva.
+
+**Medido.** Contenedor propio `supabase/postgres:15.19.0.002` con la cadena
+completa de `main` (`00b2a88`) más esta migración:
+`threshold-duration-mean.test.mjs` (9) y `slice5-thresholds.test.mjs` (58)
+pasan. Sin la migración, 7 de los 9 nuevos fallan.
+
+### F-104 · Abierto: `health_latency` compara la cantidad de muestras
+
+El valor de la celda `health_latency` es `proj_channel_health.latency_n`. Un
+umbral sobre ella tiene el mismo defecto que F-103, y `threshold_unit` lo dice
+con honestidad: `count`. El arreglo es el mismo (`latency_sum_ms / latency_n`),
+pero falta confirmar con Federico la fuente de la latencia antes de cambiarle
+el significado. No se arregla aquí.
+
+### F-105 · Abierto: las anomalías sobre una duración juzgan `n`
+
+`bob_anomaly_status` lee el `value` de `bob_cell_state`. Una regla de anomalía
+sobre `response_time` juzga hoy la cantidad de respuestas por bucket, no su
+duración. Puede ser útil como volumen, pero no es lo que dice su nombre. Queda
+para decidir si la regla de anomalía de una duración usa el promedio, como el
+umbral. No se cambia aquí.
