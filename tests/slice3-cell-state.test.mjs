@@ -285,14 +285,9 @@ describe('SR-2 · the cell calls the one definition of the sentinel', () => {
 })
 
 describe('one implementation, not four', () => {
-  // F-109: bob_cell_rollup no longer reads bob_cell_state cell by cell (a
-  // month of cells did not fit bob-web's 5 s). It carries bob_cell_state's
-  // declarations verbatim and folds the rows; tests/rollup-month.test.mjs
-  // holds it to the fold of the live bob_cell_state, row for row, so a change
-  // to the cell it does not follow fails there. It still reads the catalog,
-  // so the BEGIN ATOMIC test below still discovers it.
-  test('the per-actor cells and BObee\'s face read bob_cell_state, through pg_depend', async () => {
+  test('the rollup, the per-actor cells and BObee\'s face read bob_cell_state, through pg_depend', async () => {
     for (const from of [
+      `'bob.bob_cell_rollup(uuid, uuid[], timestamptz, timestamptz)'::regprocedure::oid`,
       `'bob.bob_actor_cell_state(uuid, uuid[], timestamptz, timestamptz)'::regprocedure::oid`,
       `'bob.v_ai_cell_state'::regclass::oid`,
     ]) {

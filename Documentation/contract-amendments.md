@@ -7451,44 +7451,38 @@ es un índice ni un plan: es el tamaño de lo que se arma.
 
 **Cambio.** Sin cambio de contrato. CREATE OR REPLACE de `bob_cell_rollup` con la
 misma firma, columnas, SECURITY INVOKER, `search_path`, BEGIN ATOMIC y permisos.
-El rollup ya no llama a `bob_cell_state`; arma los pliegues que leía de ella
-desde mucho menos:
-- No aplica, no configurado y ausente declarado no dependen del bucket (§3
-  pasos 1 a 3): un pliegue por terna, en el primer bucket del periodo; el
-  ausente suma 0.
+El rollup sigue leyendo `bob_cell_state`, pero dos buckets y no los 8 928 del
+mes; arma los pliegues que leía de ella así:
+- §3 pasos 1 a 3 (no aplica, no configurado, ausente declarado) no dependen del
+  bucket: `bob_cell_state` sobre el primer bucket del periodo da el pliegue de
+  cada terna, con sus motivos en orden. §3 sigue en un solo lugar.
 - Un bucket con fila es observado, con los motivos de su fila. Las filas se
-  agrupan por hash según lo que decide esos motivos (un cero, una fila sin
-  sellar): primer bucket, suma, provisional.
+  agrupan por bucket como en `bob_cell_state` y después por hash según lo que
+  decide esos motivos (un cero, una fila sin sellar): primer bucket, suma,
+  provisional.
 - Un bucket sin fila es `not_observed` mientras la marca de agua lo sella y
   `pending` después. Esas celdas solo importan en una terna sin ninguna fila en
   el periodo: una terna con fila es observada, y el rollup no lee nada más de
   una terna observada (per_channel y per_metric toman el rango 5 y solo unen
-  los motivos de ese rango). Para una terna sin filas, sus pliegues son el
-  primer bucket (`no_liveness` si está sellado) y el primer bucket sin sellar
-  (`not_sealed` o `lag_not_declared`); `sealed_now` cambia una sola vez en el
-  periodo, y se juzga con la misma prueba que `bob_cell_state`.
-- Tráfico, sondas y `liveness_source` no se leen: el rollup nunca los usó. Las
-  declaraciones y los hechos son los de `bob_cell_state` (D55-a,
-  `20261130100100`) tal cual; de `folded` en adelante, el cuerpo de F-102 sin
-  cambios.
+  los motivos de ese rango). Para una terna sin filas, `bob_cell_state` sobre
+  el primer y el último bucket da todos los estados que alcanza, porque
+  `sealed_now` cambia una sola vez en el periodo. El pliegue pendiente queda
+  fechado en el último bucket y no en el primero sin sellar: solo el orden de
+  una lista de motivos pendientes podría verlo, y no puede (una terna cuyo
+  canal no declara lag está pendiente desde el primer bucket, así que
+  `lag_not_declared` va primero de todos modos, y la lista no tiene otro
+  motivo).
+- De `folded` en adelante, el cuerpo de F-102 sin cambios.
 
-**Cambio de contrato, por confirmar por Henry.** El Slice 3 §7 y el contrato
-(F-31, «one implementation») dicen que `bob_cell_rollup` es «§6, over
-`bob_cell_state`», y `tests/slice3-cell-state.test.mjs` («one implementation,
-not four») lo exigía por `pg_depend`. Ya no es así: el rollup lleva una segunda
-copia de la regla de la celda (las declaraciones de §3 tal cual y el paso 4
-plegado). Se quitó el rollup de esa lista en ese test, con una nota; las vistas
-por actor y la de BObee siguen exigidas, y el rollup sigue descubierto por el
-test de BEGIN ATOMIC porque lee el catálogo. La guarda de la copia es
-`tests/rollup-month.test.mjs`: compara con la definición de F-102, que pliega el
-`bob_cell_state` vigente, así que un cambio futuro de la celda que el rollup no
-siga sale ahí. Sin este cambio no hay forma de bajar de 2 s: `bob_cell_state`
-de 31 días tarda 6,0 s en local y, por la escala de F-102, ~2,8 s en la caja.
-Alternativa si Henry prefiere no tener la copia: que el rollup tome los pasos
-1 a 3 de `bob_cell_state` sobre el primer bucket del periodo (+~0,2 s por la
-marca de agua) y solo el paso 4 quede plegado aquí.
-Con #128 (F-108) ya en `main`, la firma de cuatro argumentos de
-`bob_cell_state` es la de cinco con NULL; el rollup no depende de ella.
+Lo que el rollup hace por su cuenta: leer los hechos (las mismas fuentes que
+`bob_cell_state`) y los motivos de una fila observada (`none_observed`,
+`not_sealed`, `lag_not_declared`). La guarda es el test, que compara con la
+definición de F-102 sobre el `bob_cell_state` vigente: un cambio futuro de la
+celda que el rollup no siga sale ahí. Las guardas de una sola implementación
+siguen pasando (`tests/slice3-cell-state.test.mjs`, «one implementation, not
+four»; `tests/slice4-sentiment.test.mjs` 22e, `sentiment_switch_off` escrito en
+un solo lugar). Una primera versión copiaba las declaraciones de §3 en el
+rollup y las rompía; se descartó.
 
 **Equivalencia.** `tests/rollup-month.test.mjs` crea la definición de F-102,
 leída de su archivo, con otro nombre dentro de una transacción que se deshace,
@@ -7499,28 +7493,29 @@ de filas, cruzando el sello), primero en el mundo del Slice 3 y después con
 filas añadidas en la transacción (ceros, filas sin sellar, huecos, un canal sin
 `lag_seconds`). Exige que las celdas comparadas hayan pasado por cada estado y
 motivo que el rollup deriva solo. Visto fallar con seis sabotajes: sin el
-segundo candidato del sello, sin el pliegue pendiente, sin `none_observed`, sin
-`lag_not_declared`, `max` en vez de `min` del primer bucket observado, y otro
-motivo para el ausente. También comprueba firma, SECURITY INVOKER, STABLE,
-`search_path`, permisos y que el cuerpo ya no llama a `bob_cell_state`.
+último bucket, sin `none_observed`, sin `lag_not_declared` en una fila, `max`
+en vez de `min` del primer bucket observado, el ausente tratado como terna viva,
+y los estados sin fila solo del primer bucket. También comprueba firma,
+SECURITY INVOKER, STABLE, `search_path` y permisos.
 
 **Medido en local** (stack propio del CLI, semilla demo estirada a 35 días,
 cinco canales, todos seleccionados, como bob_app con el claim; EXPLAIN ANALYZE
 del cuerpo con TIMING OFF, dos corridas). La máquina estaba compartida con
-otros stacks:
+otros stacks (carga 6 a 13):
 
 | Periodo | celdas | F-102 | F-109 |
 |---|---|---|---|
-| 3 días | 233 280 | 0,92 / 0,73 s | 0,18 / 0,18 s |
-| 7 días | 544 320 | 1,45 / 1,26 s | 0,22 / 0,38 s |
-| 31 días | 2 410 560 | 8,26 / 8,50 s | 1,07 / 1,07 s |
+| 3 días | 233 280 | 1,03 / 0,67 s | 0,21 / 0,26 s |
+| 7 días | 544 320 | 1,66 / 1,55 s | 0,35 / 0,32 s |
+| 31 días | 2 410 560 | 8,18 / 8,01 s | 1,42 / 1,15 s |
 
-La llamada a la función a 31 días, desde psql: 0,98 / 1,02 / 1,01 s.
+La llamada a la función a 31 días, desde psql: 1,55 / 1,24 / 1,11 s.
 
 Lo que queda a 31 días: leer y agrupar las ~353 000 filas de hechos del periodo
-(~0,9 s) y la marca de agua del tenant (~0,19 s), que recorre toda la historia
-de las cinco proyecciones porque no hay índice en `source_watermark`; crece con
-la historia, no con el periodo, y también la paga `bob_cell_state`. No se indexa
+(~0,9 s) y la marca de agua del tenant (~0,19 s por cada una de las dos
+llamadas a `bob_cell_state`), que recorre toda la historia de las cinco
+proyecciones porque no hay índice en `source_watermark`; crece con la historia,
+no con el periodo, y también la paga `bob_cell_state` sola. No se indexa
 aquí: el alimentador reescribe `source_watermark` en cada corrida, y un índice
 sobre esa columna quitaría las actualizaciones HOT de las proyecciones. Falta
 medir en la caja.

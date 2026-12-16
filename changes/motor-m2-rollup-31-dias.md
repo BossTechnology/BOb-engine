@@ -1,1 +1,1 @@
-- perf(db): `bob_cell_rollup` arma sus pliegues desde las filas del periodo y ya no construye todas las celdas; a 31 días baja de 8,3 s a 1,1 s en local, con el mismo resultado fila a fila (F-109).
+- perf(db): `bob_cell_rollup` lee `bob_cell_state` en dos buckets (el primero y el último del periodo) y pliega las filas del periodo, en vez de plegar todas sus celdas; a 31 días baja de 8,1 s a 1,2–1,4 s en local, con el mismo resultado fila a fila (F-109).

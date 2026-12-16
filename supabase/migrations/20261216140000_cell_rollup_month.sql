@@ -13,31 +13,32 @@
 -- metric, actor, state, reason list) into the first bucket, the sum and the
 -- provisional flag of each fold. Those come from far less:
 --
---   - Not applicable, not configured, and declared absent do not depend on
---     the bucket (§3 steps 1 to 3): one fold per triple, at the frame's first
---     bucket; absent sums 0.
+--   - §3 steps 1 to 3 (not applicable, not configured, declared absent) do
+--     not depend on the bucket: bob_cell_state over the frame's first bucket
+--     gives each triple's fold, reasons in order. §3 still lives in one place.
 --   - A bucket with a row is observed, with the reasons of its row. The rows
---     the feeder wrote are grouped by hash on what decides those reasons (a
---     zero, a row not yet sealed), as bob_cell_state reads them.
+--     the feeder wrote are grouped per bucket as bob_cell_state does, then by
+--     hash on what decides those reasons (a zero, a row not yet sealed).
 --   - A bucket without a row is not_observed while the watermark seals it
 --     and pending after. Those cells only matter for a triple with no row in
---     the frame: a triple with a row is observed, and the rollup reads nothing
---     else of an observed triple. For a triple with no row the folds are the
---     frame's first bucket (not_observed if sealed) and the first unsealed
---     bucket (pending); sealed_now flips once over the frame.
+--     the frame (a triple with a row is observed, and the rollup reads
+--     nothing else of an observed triple), and for such a triple
+--     bob_cell_state over the frame's first and last bucket gives every
+--     state it reaches: sealed_now flips once over the frame.
 --
--- Traffic, probes and liveness_source are not read: the rollup never used
--- them. The declarations and the facts are bob_cell_state's (D55-a,
--- 20261130100100) verbatim; folded and everything after it is F-102's,
--- unchanged. The result is the same row for row: tests/rollup-month.test.mjs
--- compares it with the F-102 definition, which folds the live bob_cell_state,
--- over the Slice 3 world and over rows built to reach every branch, so a later
--- change to bob_cell_state that this does not follow fails there.
+-- So the rollup reads two buckets of bob_cell_state instead of the 8 928 of a
+-- month, plus the rows. What it does on its own is the facts' read (the same
+-- sources as bob_cell_state) and the reasons of an observed row. From folded
+-- on, the body is F-102's, unchanged. The result is the same row for row:
+-- tests/rollup-month.test.mjs compares it with the F-102 definition, which
+-- folds the live bob_cell_state, over the Slice 3 world and over rows built
+-- to reach every branch, so a later change to the cell that this does not
+-- follow fails there.
 --
 -- Measured locally (contract-amendments.md, F-109): demo world over 35 days,
 -- five channels, all selected, as bob_app, EXPLAIN ANALYZE of the body.
--- 31 days (2.41 M cells): F-102 8.3 / 8.5 s, this 1.07 / 1.07 s.
--- 7 days: 1.45 / 1.26 s to 0.22 / 0.38 s.
+-- 31 days (2.41 M cells): F-102 8.2 / 8.0 s, this 1.42 / 1.15 s.
+-- 7 days: 1.66 / 1.55 s to 0.35 / 0.32 s.
 --
 -- CREATE OR REPLACE with the same signature, return columns, SECURITY
 -- INVOKER, search_path and BEGIN ATOMIC body, so the owner, the comment and
@@ -62,21 +63,6 @@ LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = bob, public
 BEGIN ATOMIC
   WITH
-  org AS (
-    SELECT o.id, o.telemetry_started_at
-      FROM bob.organizations o
-     WHERE o.id = p_org
-  ),
-  ch AS (
-    SELECT c.id, c.org_id, c.lag_seconds, c.idle_bound_seconds,
-           public.bob_source_key_unset(c.source_key) AS key_unset,
-           -- D55-a: on only where a row of this channel's organization says so.
-           EXISTS (SELECT 1 FROM bob.sentiment_switch sw
-                    WHERE sw.org_id = c.org_id AND sw.channel_id = c.id
-                      AND sw.switched_on) AS sentiment_on
-      FROM bob.channels c
-     WHERE c.org_id = p_org AND c.id = ANY (p_channels)
-  ),
   -- The frame's first and last five-minute bucket: bob_cell_state's buckets,
   -- those that start inside [p_from, p_to). NULL when there is none.
   frame AS (
@@ -87,14 +73,45 @@ BEGIN ATOMIC
              p_to - interval '1 microsecond',
              interval '5 minutes') g
   ),
-  cat AS (
-    SELECT k.*
-      FROM bob.cell_catalog k
-     WHERE k.source IN ('proj_metric_counts', 'proj_durations', 'proj_sentiment',
-                        'proj_channel_health', 'none')
+  -- The cells of the frame's first bucket and of its last, as bob_cell_state
+  -- resolves them: §3 in one place. Steps 1 to 3 do not depend on the bucket,
+  -- and sealed_now flips once over the frame, from true to false, so these two
+  -- buckets say every state a triple without a row reaches.
+  edge AS (
+    SELECT s.*, (s.bucket_start = fr.first_at) AS is_first
+      FROM frame fr
+     CROSS JOIN LATERAL (
+             SELECT fr.first_at AS at
+             UNION
+             SELECT fr.last_at) e
+     CROSS JOIN LATERAL bob.bob_cell_state(p_org, p_channels, e.at,
+                                           e.at + interval '5 minutes') s
+     WHERE fr.first_at IS NOT NULL
   ),
-  -- What the feeder wrote, one line per (channel, metric, actor, bucket), from
-  -- each source the catalog names (bob_cell_state's facts, without traffic).
+  -- Not applicable, not configured, and declared absent (observed 0 with no
+  -- row behind it, so no liveness_source): the same in every bucket, one fold
+  -- per triple at the first bucket. The other triples reach §3 step 4.
+  fixed AS (
+    SELECT e.org_id, e.metric, e.actor_type, e.channel_id,
+           CASE e.state WHEN 'not_applicable' THEN 1 WHEN 'not_configured' THEN 2
+                        ELSE 5 END AS rank,
+           e.reasons, e.bucket_start, e.value, e.provisional
+      FROM edge e
+     WHERE e.is_first
+       AND (e.state IN ('not_applicable', 'not_configured')
+            OR (e.state = 'observed' AND e.liveness_source IS NULL))
+  ),
+  live AS (
+    SELECT e.org_id, e.metric, e.actor_type, coalesce(e.actor_type, '') AS actor_key,
+           e.channel_id, c.lag_seconds
+      FROM edge e
+      JOIN bob.channels c ON c.id = e.channel_id
+     WHERE e.is_first
+       AND NOT (e.state IN ('not_applicable', 'not_configured')
+                OR (e.state = 'observed' AND e.liveness_source IS NULL))
+  ),
+  -- What the feeder wrote in the frame, one line per (channel, metric, actor,
+  -- bucket), from each source the catalog names: bob_cell_state's facts.
   facts AS (
     SELECT m.channel_id, m.metric_id AS metric, m.actor_type, m.bucket_start,
            m.event_count::numeric AS value, m.sealed
@@ -114,8 +131,6 @@ BEGIN ATOMIC
      WHERE s.org_id = p_org AND s.channel_id = ANY (p_channels)
        AND s.bucket_start >= p_from AND s.bucket_start < p_to
     UNION ALL
-    -- Each health component is its own cell (§6.4); a NULL component was not
-    -- measured.
     SELECT h.channel_id, v.metric, NULL::text, h.bucket_start,
            v.value::numeric, h.sealed
       FROM bob.proj_channel_health h
@@ -128,134 +143,22 @@ BEGIN ATOMIC
        AND h.bucket_start >= p_from AND h.bucket_start < p_to
        AND v.value IS NOT NULL
   ),
-  -- A row counts where bob_cell_state joins it: on one of the frame's buckets.
-  -- The projections hold buckets on the five-minute grid (their bucket_grain
-  -- checks), so this keeps every row of [p_from, p_to).
-  fact AS (
-    SELECT f.channel_id, f.metric, coalesce(f.actor_type, '') AS actor_key,
-           f.bucket_start, sum(f.value) AS value, bool_and(f.sealed) AS sealed
-      FROM facts f
-      JOIN frame fr ON f.bucket_start >= fr.first_at AND f.bucket_start <= fr.last_at
-     GROUP BY f.channel_id, f.metric, coalesce(f.actor_type, ''), f.bucket_start
-  ),
-  -- R3: the tenant's watermark, for the cells that have no row.
-  watermark AS (
-    SELECT max(w.at) AS at
-      FROM (SELECT max(x.source_watermark) AS at FROM bob.proj_metric_counts x  WHERE x.org_id = p_org
-            UNION ALL
-            SELECT max(x.source_watermark) FROM bob.proj_durations x      WHERE x.org_id = p_org
-            UNION ALL
-            SELECT max(x.source_watermark) FROM bob.proj_sentiment x      WHERE x.org_id = p_org
-            UNION ALL
-            SELECT max(x.source_watermark) FROM bob.proj_channel_health x WHERE x.org_id = p_org
-            UNION ALL
-            SELECT max(x.source_watermark) FROM bob.proj_rum_signals x    WHERE x.org_id = p_org) w
-  ),
-  -- The declarations of §3 steps 1 to 3 do not depend on the bucket: they are
-  -- judged once per (channel, metric, actor_type). bob_cell_state's, verbatim;
-  -- here they are never crossed with the buckets.
-  declared AS MATERIALIZED (
-    SELECT o.id AS org_id,
-           c.id AS channel_id, c.lag_seconds,
-           k.metric, t.actor_type,
-           (t.actor_type IS NOT NULL
-            AND NOT (t.actor_type = ANY (k.applicable_actor_types))) AS inapplicable,
-           -- §3 step 2, in its order, every reason that applies
-           array_remove(ARRAY[
-             CASE WHEN o.telemetry_started_at IS NULL THEN 'telemetry_not_started' END,
-             CASE WHEN c.key_unset THEN 'source_key_unset' END,
-             CASE WHEN k.actor_grain AND NOT k.degenerate AND mix.present IS NULL
-                  THEN 'mix_not_declared' END], NULL)
-           || ARRAY(SELECT 'capability_not_declared:' || rc.cap
-                      FROM unnest(k.required_capabilities) WITH ORDINALITY rc(cap, pos)
-                     WHERE NOT EXISTS (
-                             SELECT 1 FROM bob.channel_capabilities cc
-                              WHERE cc.channel_id = c.id AND cc.capability = rc.cap)
-                     ORDER BY rc.pos)
-           -- D55-a: declared, and the switch is not on.
-           || array_remove(ARRAY[
-             CASE WHEN 'orga_conversation' = ANY (k.required_capabilities)
-                   AND NOT c.sentiment_on
-                   AND EXISTS (SELECT 1 FROM bob.channel_capabilities cc
-                                WHERE cc.channel_id = c.id
-                                  AND cc.capability = 'orga_conversation')
-                  THEN 'sentiment_switch_off' END], NULL)
-           || array_remove(ARRAY[
-             CASE WHEN k.precondition = 'idle_bound' AND c.idle_bound_seconds IS NULL
-                  THEN 'idle_bound_not_declared' END,
-             -- D-29's knowledge notes ship empty in v1 and have no table yet:
-             -- no ground truth exists for any channel.
-             CASE WHEN k.precondition = 'ground_truth' THEN 'no_ground_truth' END,
-             CASE WHEN k.undefined_by IS NOT NULL THEN 'no_definition:' || k.undefined_by END],
-             NULL) AS missing,
-           coalesce(k.actor_grain AND NOT k.degenerate AND mix.present = false, false)
-             AS declared_absent
-      FROM org o
-      JOIN ch c ON c.org_id = o.id
-     CROSS JOIN cat k
-     CROSS JOIN LATERAL (
-             SELECT u.actor_type FROM unnest(ARRAY['user', 'asa', 'human', 'arep']) u(actor_type)
-              WHERE k.actor_grain
-             UNION ALL
-             SELECT NULL::text WHERE NOT k.actor_grain) t
-      LEFT JOIN bob.channel_actor_mix mix
-             ON mix.org_id = o.id AND mix.channel_id = c.id AND mix.actor_type = t.actor_type
-  ),
-  -- §3 steps 1 to 3 hold for every bucket of the frame: one fold per triple,
-  -- at the first bucket. Declared absent is observed at 0 in every bucket.
-  fixed AS (
-    SELECT x.org_id, x.metric, x.actor_type, x.channel_id,
-           CASE WHEN x.inapplicable THEN 1
-                WHEN cardinality(x.missing) > 0 THEN 2
-                ELSE 5 END AS rank,
-           CASE WHEN x.inapplicable THEN ARRAY[]::text[]
-                WHEN cardinality(x.missing) > 0 THEN x.missing
-                ELSE ARRAY['actor_not_present'] END AS reasons,
-           fr.first_at AS bucket_start,
-           CASE WHEN NOT x.inapplicable AND cardinality(x.missing) = 0
-                THEN 0::numeric END AS value,
-           false AS provisional
-      FROM declared x
-     CROSS JOIN frame fr
-     WHERE fr.first_at IS NOT NULL
-       AND (x.inapplicable OR cardinality(x.missing) > 0 OR x.declared_absent)
-  ),
-  -- The triples that reach §3 step 4, where the bucket decides, each with its
-  -- first bucket the watermark has not sealed, judged by bob_cell_state's own
-  -- test. sealed_now flips once over the frame, from true to false, at the
-  -- bucket after date_bin(at - 5 min - lag); the frame's first bucket and both
-  -- buckets either side of that point are offered and the test picks. NULL
-  -- when every bucket of the frame is sealed.
-  live AS (
-    SELECT x.*, coalesce(x.actor_type, '') AS actor_key,
-           (SELECT min(c.b)
-              FROM (SELECT fr.first_at
-                    UNION ALL
-                    SELECT date_bin('5 minutes',
-                                    w.at - interval '5 minutes' - x.lag_seconds * interval '1 second',
-                                    TIMESTAMPTZ '1970-01-01 00:00:00+00') + s.step
-                      FROM (VALUES (interval '0 minutes'), (interval '5 minutes')) s(step)
-                     WHERE x.lag_seconds IS NOT NULL AND w.at IS NOT NULL) c(b)
-             WHERE c.b >= fr.first_at AND c.b <= fr.last_at
-               AND NOT (x.lag_seconds IS NOT NULL AND w.at IS NOT NULL
-                        AND c.b + interval '5 minutes' + x.lag_seconds * interval '1 second'
-                            <= w.at)) AS unsealed_at
-      FROM declared x
-     CROSS JOIN frame fr
-     CROSS JOIN watermark w
-     WHERE NOT x.inapplicable AND cardinality(x.missing) = 0 AND NOT x.declared_absent
-  ),
-  -- The buckets with a row, folded by what decides their reasons (a zero, a
-  -- row not yet sealed): the first bucket, the sum, the provisional flag.
-  -- MATERIALIZED, so the month's rows are grouped once, by hash.
+  -- A row counts where bob_cell_state joins it: on one of the frame's buckets
+  -- (the projections hold buckets on the five-minute grid, their bucket_grain
+  -- checks). Grouped per bucket, as bob_cell_state does, then by what decides
+  -- the reasons of an observed cell (a zero, a row not yet sealed), by hash:
+  -- the first bucket, the sum, the provisional flag.
   row_fold AS MATERIALIZED (
-    SELECT f.channel_id, f.metric, f.actor_key,
-           (f.value = 0) AS zero, f.sealed,
+    SELECT f.channel_id, f.metric, f.actor_key, (f.value = 0) AS zero, f.sealed,
            min(f.bucket_start) AS first_at, sum(f.value) AS value
-      FROM fact f
+      FROM (SELECT f.channel_id, f.metric, coalesce(f.actor_type, '') AS actor_key,
+                   f.bucket_start, sum(f.value) AS value, bool_and(f.sealed) AS sealed
+              FROM facts f
+              JOIN frame fr ON f.bucket_start >= fr.first_at AND f.bucket_start <= fr.last_at
+             GROUP BY f.channel_id, f.metric, coalesce(f.actor_type, ''), f.bucket_start) f
      GROUP BY f.channel_id, f.metric, f.actor_key, (f.value = 0), f.sealed
   ),
-  -- A bucket with a row: observed, with bob_cell_state's reasons for it.
+  -- §3 step 4, a bucket with a row: observed, with bob_cell_state's reasons.
   observed AS (
     SELECT x.org_id, x.metric, x.actor_type, x.channel_id, 5 AS rank,
            array_remove(ARRAY[
@@ -267,39 +170,32 @@ BEGIN ATOMIC
       JOIN row_fold r
         ON r.channel_id = x.channel_id AND r.metric = x.metric AND r.actor_key = x.actor_key
   ),
-  -- A bucket without a row is not_observed while sealed and pending after.
-  -- Those cells only count for a triple with no row in the frame: a triple
-  -- with a row is observed, and the rollup reads nothing else of an observed
-  -- triple (per_channel, and per_metric above it, take rank 5 and join only
-  -- the reasons of that rank; value and provisional filter on it). So for a
-  -- triple with no row every bucket is without one, and its folds are the
-  -- frame's first bucket, not_observed if it is sealed, and the first
-  -- unsealed bucket, pending, if there is one.
+  -- §3 step 4, a bucket without a row: not_observed or pending. These cells
+  -- only count for a triple with no row in the frame: a triple with a row is
+  -- observed, and the rollup reads nothing else of an observed triple
+  -- (per_channel and per_metric take rank 5 and join only that rank's
+  -- reasons; value and provisional filter on it). For a triple with no row,
+  -- its first and last bucket are cells without a row, and they carry every
+  -- state it reaches: not_observed if the first is sealed, pending if the
+  -- last is not. A pending fold is dated at the last bucket, not at the first
+  -- unsealed one; only the order of a pending reason list could see that, and
+  -- it cannot: a triple whose channel declares no lag is pending from the
+  -- first bucket, so lag_not_declared comes first either way (first bucket,
+  -- then name), and the list holds no other reason.
   unobserved AS (
-    SELECT x.org_id, x.metric, x.actor_type, x.channel_id,
-           CASE WHEN b.sealed_now THEN 4 ELSE 3 END AS rank,
-           CASE WHEN b.sealed_now THEN ARRAY['no_liveness']
-                WHEN x.lag_seconds IS NULL THEN ARRAY['lag_not_declared']
-                ELSE ARRAY['not_sealed'] END AS reasons,
-           b.bucket_start, NULL::numeric AS value, false AS provisional
-      FROM live x
-     CROSS JOIN frame fr
-     CROSS JOIN watermark w
-     CROSS JOIN LATERAL (
-             SELECT fr.first_at AS bucket_start,
-                    (x.lag_seconds IS NOT NULL AND w.at IS NOT NULL
-                     AND fr.first_at + interval '5 minutes' + x.lag_seconds * interval '1 second'
-                         <= w.at) AS sealed_now
-             UNION ALL
-             SELECT x.unsealed_at, false
-              WHERE x.unsealed_at > fr.first_at) b
-     WHERE fr.first_at IS NOT NULL
+    SELECT e.org_id, e.metric, e.actor_type, e.channel_id,
+           CASE e.state WHEN 'pending' THEN 3 ELSE 4 END AS rank,
+           e.reasons, e.bucket_start, e.value, e.provisional
+      FROM edge e
+      JOIN live x
+        ON x.channel_id = e.channel_id AND x.metric = e.metric
+       AND x.actor_key = coalesce(e.actor_type, '')
+     WHERE e.state IN ('pending', 'not_observed')
        AND NOT EXISTS (SELECT 1 FROM row_fold r
                         WHERE r.channel_id = x.channel_id AND r.metric = x.metric
                           AND r.actor_key = x.actor_key)
   ),
-  -- Not every cell, but every fold of them: per (channel, metric, actor, state,
-  -- reason list) its first bucket, and every cell that carries a value.
+  -- Not every cell, but every fold of them that the rollup reads.
   cell AS (
     SELECT * FROM fixed
     UNION ALL

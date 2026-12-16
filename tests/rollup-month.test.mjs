@@ -1,11 +1,10 @@
 // F-109 · bob_cell_rollup without the frame's cells returns what F-102 did.
 //
-// 20261216140000 stopped building the frame's cells inside the rollup: the
-// bucket-independent states are one fold per triple, the observed cells come
-// from the rows the feeder wrote, and a triple with no row in the frame is
-// not_observed from the first bucket and pending from the first unsealed one.
-// The contract did not change, so it must return the same rows, the same
-// reasons in the same order and the same excluded list as the F-102
+// 20261216140000 stopped folding every cell of the frame: §3 steps 1 to 3
+// and the states of a triple without a row come from bob_cell_state over the
+// frame's first and last bucket, and the observed folds from the rows the
+// feeder wrote. The contract did not change, so it must return the same rows,
+// the same reasons in the same order and the same excluded list as the F-102
 // definition, which folds the live bob_cell_state.
 //
 // The F-102 definition is read from its own migration file and created under
@@ -20,8 +19,8 @@
 //     declared, and gaps in the rows that frames fall inside of, sealed or
 //     across the seal.
 // Frames: aligned and not, one with no bucket at all, one wholly sealed, one
-// that runs past the watermark, two inside the gaps. Rows are compared with EXCEPT ALL both ways;
-// text[] and jsonb compare by order. The test also requires that the cells
+// that runs past the watermark, two inside the gaps. Rows are compared with
+// EXCEPT ALL both ways; text[] and jsonb compare by order. The test also requires that the cells
 // of the compared frames reached every state and reason the rewrite derives.
 
 import { test, before, after } from 'node:test'
@@ -236,11 +235,4 @@ test('F-109 · the rewrite kept the signature, SECURITY INVOKER, search_path and
   assert.equal(f.result, 'TABLE(org_id uuid, metric text, actor_type text, state text, '
     + 'reasons text[], value numeric, provisional boolean, coverage jsonb)')
   assert.deepEqual([f.app, f.authenticated, f.anon, f.feeder], [true, true, false, false])
-})
-
-test('F-109 · bob_cell_rollup no longer reads bob_cell_state', async () => {
-  const { rows: [f] } = await db.query(`
-    SELECT pg_get_functiondef('bob.bob_cell_rollup${SIG}'::regprocedure) AS def`)
-  assert.ok(!/bob_cell_state\s*\(/.test(f.def),
-    'the rollup folds the rows and the stretches, not the frame\'s cells')
 })
