@@ -163,6 +163,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/rollup-single-pass.test.mjs
+      - name: F-108 · the sentiment panel without the frame squared returns the previous panel row for row
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/sentiment-panel-single-pass.test.mjs
       - name: P5 §6.3 · three roles, bob_ai_ro reads views only, no egress; the box check of objection 3
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
