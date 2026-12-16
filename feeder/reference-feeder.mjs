@@ -142,7 +142,13 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
   // alarm still means "a ref BOb does not map". Native events touch neither.
   // supersededCalls: PBX call events dropped because the same call arrived
   // again later with another result (latestPbxCalls); one call, one count.
-  const counts = { routeA: 0, routeB: 0, untypedTurns: 0, translatedWithoutRef: 0, supersededCalls: 0 }
+  // repeatedCloses: F-112. A ycloud-atencion close (atencion.conversacion.resuelta)
+  // whose conversation (tenant, channel, correlation_id) already closed earlier
+  // in what this run read. It is still counted (Henry, 16 Dec: the figure does
+  // not change); this only makes the repeats visible. Counted when the repeat
+  // falls in the window, so consecutive steps never report it twice.
+  const counts = { routeA: 0, routeB: 0, untypedTurns: 0, translatedWithoutRef: 0, supersededCalls: 0,
+    repeatedCloses: 0 }
   const lo = new Date(from).getTime(); const hi = new Date(to).getTime()
   const inWindow = (e) => { const t = new Date(e.event_time).getTime(); return t >= lo && t < hi }
   const calls = latestPbxCalls(events)
@@ -165,6 +171,8 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
     mapped.push({ e, ch })
     if (kindOf(e) === 'label') labels.set(`${ch.org_id}|${e.attributes.turn_id}`, e.attributes)
   }
+
+  counts.repeatedCloses = repeatedCloses(mapped, inWindow)
 
   for (const { e, ch } of mapped) {
     const T = tenants.get(ch.org_id)
@@ -355,6 +363,28 @@ export function project(events, maps, watermark, { from, to, boxTenant = null })
   }
 
   return { counts, tenants: [...tenants.values()].map((T) => rowsOf(T, watermark)) }
+}
+
+// F-112 · the ycloud-atencion closes of a conversation that had already closed:
+// every close after the earliest (event_time, then input order) of the same
+// (org, channel, correlation_id), counted when it falls in the window. A close
+// without a correlation_id names no conversation and is never a repeat. Only
+// what the run read is seen: a first close older than the context is not.
+export const REPEATABLE_CLOSE = 'atencion.conversacion.resuelta'
+export function repeatedCloses(mapped, inWindow) {
+  const seen = new Map()
+  const closes = mapped
+    .map(({ e, ch }, i) => ({ e, ch, i }))
+    .filter(({ e }) => e.attributes?.[MAPPED_FROM] === REPEATABLE_CLOSE
+      && e.correlation_id !== undefined && e.correlation_id !== null && e.correlation_id !== '')
+    .sort((a, b) => (Date.parse(a.e.event_time) - Date.parse(b.e.event_time)) || (a.i - b.i))
+  let n = 0
+  for (const { e, ch } of closes) {
+    const k = `${ch.org_id}\u0000${ch.channel_id}\u0000${e.correlation_id}`
+    if (seen.has(k) && inWindow(e)) n++
+    seen.set(k, true)
+  }
+  return n
 }
 
 // Turn the tallies into the rows of the projections.
@@ -600,7 +630,7 @@ export async function runFeeder(db, truth, {
   }
   return { unmappedEvents: counts.routeA, unresolvedAgentRefs: counts.routeB,
     untypedTurns: counts.untypedTurns, translatedWithoutRef: counts.translatedWithoutRef,
-    supersededCalls: counts.supersededCalls, watermark, written }
+    supersededCalls: counts.supersededCalls, repeatedCloses: counts.repeatedCloses, watermark, written }
 }
 
 // ── P5 Q6 (a) · the member refs it sees, staged for bob_app ────────────────

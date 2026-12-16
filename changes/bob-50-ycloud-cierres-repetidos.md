@@ -1,0 +1,1 @@
+- feat(feeder): cada corrida informa en `step_done` los cierres repetidos de `ycloud-atencion` de una misma conversación (`repeatedCloses`); se siguen contando (BOb-50, F-112).
