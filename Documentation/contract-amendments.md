@@ -7364,3 +7364,49 @@ de los 19 tests nuevos fallan.
 **Para Bob-New.** La pantalla de Umbrales escribe `peak_timezone` y `days`. Los
 permisos de `bob_app` sobre `threshold_configs` son de tabla, así que la columna
 nueva ya le llega.
+
+## BOb-50 · M5 · Sesiones: atendidas y cerradas en el periodo (16 dic)
+
+Spec: `docs/sesiones.md` (§2, §3 y §6 corregidos). Migración
+`20261216150000_sessions_attended_closed.sql`. Tests: `tests/sessions.test.mjs`.
+Va encima de #128 (`20261216130000`) y de M2 (`20261216140000`), que fusionan antes.
+
+### F-110 · Sesiones de Hoy, Semana y Mes son los cierres del periodo
+
+**Decisión (Henry, 16 dic, opción B).** Sesiones en un periodo = conversaciones
+atendidas y cerradas en él. Humano o IA, sin la cola, una vez aunque la atiendan
+dos; ARep no va aparte. «Ahora» sigue sin dato. La opción A (primera atención en
+el periodo) queda como meta de largo plazo. Responde las preguntas 1 a 3 de F-107.
+
+**La fuente.** YCloud (`ycloud-atencion`) manda un evento por conversación, al
+cierre (`atencion.conversacion.resuelta`, con id, `atencion.atiende` y la hora del
+paso a humano). El alimentador ya lo cuenta: un `resolved` del tipo de actor que
+cerró (`IA` → `asa`, `ASESOR` → `human`), en el bucket del cierre. Una llamada
+contestada del PBX es un `resolved` de `human`, una por llamada. No cambia el
+alimentador ni ninguna proyección.
+
+**Cambio.** Función nueva `bob.bob_sessions(org, canales[], desde, hasta)`: la
+fila de `resolved` de `bob_cell_row_total`, sin columna de métrica. Suma los
+cierres sobre los tipos de actor que pueden producirla y sobre canales y buckets;
+cada cierre es de un solo tipo de actor, así que una conversación cuenta una vez.
+Hereda del total de la fila el estado, los motivos (ausente no es cero, D-14), la
+marca provisional, la cobertura «n de m», el rechazo de una organización ajena
+(22023) y R7. Invoker, `BEGIN ATOMIC`, EXECUTE solo para `bob_app` y
+`authenticated`. No hay umbral sobre el total de Sesiones (el de `resolved` es por
+tipo de actor).
+
+**Lectura conservadora, pregunta abierta para Henry.**
+- «Cerrada» = `resolved`. `escalations` **no** se suma: por el contrato (§6.1),
+  el ASA que traspasa anota una `escalations` y el humano que cierra un
+  `resolved`; sumar las dos contaría la conversación dos veces. Pierde una
+  escalada que nunca se resuelve en el canal. En Febor no hay escaladas: los
+  cierres de `ycloud-atencion` y del PBX son todos `resolved`.
+- Un cierre repetido de la misma conversación (el tercero reenvía la
+  `resuelta`) cuenta dos veces: el alimentador deduplica las llamadas del PBX,
+  no los cierres de `ycloud-atencion`. No se ha visto en la caja.
+- Hoy Sesiones del periodo es igual al total de Resueltos. Si deben diferir
+  (p. ej. cierres por abandono), hace falta una fuente nueva.
+
+**Costo.** Lee `bob_cell_row_total`, que lee `bob_cell_state` entero para el
+periodo. En la caja, 3 días tardaban 709 ms (F-102); un Mes no se ha medido.
+
