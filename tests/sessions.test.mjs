@@ -32,8 +32,14 @@ before(async () => {
   await loadFeederWorld(db)
   await loadSlice3World(db)
   await db.query(`SELECT bob.proj_ensure_partition('bob.proj_metric_counts'::regclass, '2026-11-01')`)
+  // postgres is not a superuser in the Supabase image: it borrows bob_app to
+  // read as the screen does, and gives it back after.
+  await db.query('GRANT bob_app TO current_user')
 })
-after(async () => { await db?.end() })
+after(async () => {
+  await db?.query('REVOKE bob_app FROM current_user')
+  await db?.end()
+})
 
 async function inTx(fn) {
   await db.query('BEGIN')
