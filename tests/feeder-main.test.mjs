@@ -457,6 +457,17 @@ describe('run', () => {
     assert.equal(h2.logs.find((l) => l.event === 'step_done').supersededCalls, 3)
   })
 
+  test('the repeated ycloud-atencion closes reach step_done (F-112), 0 when the feeder reports none', async () => {
+    const h = harness()
+    await run({ env: ENV, argv: [], deps: h.deps })
+    assert.equal(h.logs.find((l) => l.event === 'step_done').repeatedCloses, 0)
+    const h2 = harness()
+    const inner = h2.deps.runFeeder
+    h2.deps.runFeeder = async (...a) => ({ ...(await inner(...a)), repeatedCloses: 2 })
+    await run({ env: ENV, argv: [], deps: h2.deps })
+    assert.equal(h2.logs.find((l) => l.event === 'step_done').repeatedCloses, 2)
+  })
+
   test('no log line carries a credential', async () => {
     for (const failAtStep of [null, 1]) {
       const h = harness({ failAtStep })

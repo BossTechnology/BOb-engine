@@ -462,6 +462,60 @@ describe('a PBX call re-sent with another result', () => {
   })
 })
 
+// F-112 (Henry, 16 Dec). YCloud sends one close per conversation, but a re-sent
+// close of the same conversation is still counted: Sesiones = Resueltos does
+// not change. The feeder reports each close after the first of the same
+// (channel, correlation_id) as repeatedCloses, so it can be watched.
+describe('a ycloud-atencion close repeated for the same conversation', () => {
+  const convId = () => `conv-demo-${++n}`
+  const close = (id, min, extra = {}) => ({
+    ...ev('ycloud-atencion', 'atencion.conversacion.resuelta', { 'atencion.atiende': 'IA' }, min),
+    correlation_id: id, ...extra,
+  })
+  const resolvedCount = (t) => counted(t, 'resolved').reduce((s, r) => s + r.event_count, 0)
+
+  test('a second close of one conversation is reported, and still counted', () => {
+    const id = convId()
+    const { t, counts } = rowsOf([close(id, 7), close(id, 9)])
+    assert.equal(counts.repeatedCloses, 1)
+    assert.equal(resolvedCount(t), 2)
+  })
+
+  test('three closes of one conversation are two repeats; different ones are none', () => {
+    const id = convId()
+    assert.equal(rowsOf([close(id, 5), close(id, 6), close(id, 7)]).counts.repeatedCloses, 2)
+    assert.equal(rowsOf([close(convId(), 5), close(convId(), 6)]).counts.repeatedCloses, 0)
+  })
+
+  test('the earliest close is the first, whatever the input order', () => {
+    const id = convId()
+    const late = close(id, 30)
+    const early = close(id, 3)
+    assert.equal(rowsOf([late, early]).counts.repeatedCloses, 1)
+  })
+
+  test('a first close before the window counts the repeat inside it once; a repeat outside the window is not reported', () => {
+    const id = convId()
+    const before = { ...close(id, 0), event_time: new Date(Date.parse(FROM) - 3_600_000).toISOString() }
+    assert.equal(rowsOf([before, close(id, 10)]).counts.repeatedCloses, 1)
+    const after = { ...close(id, 0), event_time: TO }
+    assert.equal(rowsOf([close(id, 10), after]).counts.repeatedCloses, 0)
+  })
+
+  test('the same id on another channel, a close without id, PBX calls and native closes are not repeats', () => {
+    const id = convId()
+    const other = { ...close(id, 9), source_key: 'ycloud' }
+    assert.equal(rowsOf([close(id, 7), other]).counts.repeatedCloses, 0)
+    assert.equal(rowsOf([close('', 7), close('', 9)]).counts.repeatedCloses, 0)
+    const pbx = (m) => ({ ...ev('pbx', 'pbx.llamada.contestada',
+      { 'pbx.llamada.resultado': 'contestada', 'pbx.agente.id': AGENT }, m), correlation_id: id })
+    assert.equal(rowsOf([pbx(7), pbx(9)]).counts.repeatedCloses, 0)
+    const native = (m) => ({ event_time: at(m), 'bzzz.tenant': 'febor', source_key: 'ycloud-atencion',
+      correlation_id: id, event_name: 'conversation_close', attributes: { outcome: 'resolved', 'actor.type': 'asa' } })
+    assert.equal(rowsOf([native(7), native(9)]).counts.repeatedCloses, 0)
+  })
+})
+
 // Henry's decisions of 1 Dec: the PBX wait is the human agent's response time
 // and the conversation length is the interaction duration; every Febor
 // WhatsApp send is a human's. Units, from Bzzz conectores/fuentes/pbx.json and

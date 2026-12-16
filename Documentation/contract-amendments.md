@@ -7600,3 +7600,36 @@ en segundos. La migración no las toca. Para encontrarlas al instalar:
 `SELECT a.* FROM bob.anomaly_rules a JOIN bob.cell_catalog k ON k.metric =
 a.metric_id WHERE k.source = 'proj_durations';`
 
+## BOb-50 · Los cierres repetidos de YCloud, a la vista (16 dic)
+
+Sin migración. Código: `feeder/reference-feeder.mjs` (`repeatedCloses`),
+`feeder/main.mjs`. Tests: `tests/feeder-febor-vocabulary.test.mjs`,
+`tests/feeder-main.test.mjs`.
+
+### F-112 · El alimentador informa los cierres repetidos de `ycloud-atencion`
+
+**Por qué.** Sesiones = Resueltos (Henry, 16 dic; F-110). YCloud manda un cierre por
+conversación, pero si reenvía la `atencion.conversacion.resuelta` de la misma
+conversación, la conversación cuenta dos veces. El alimentador deduplica las
+llamadas del PBX (`supersededCalls`), no esos cierres. Henry decidió dejarlos
+contados como están y vigilarlos. Las proyecciones no guardan el id de la
+conversación, así que una consulta SQL en la caja no lo puede ver: lo cuenta el
+alimentador, que sí lo lee.
+
+**Cambio.** Contador nuevo `repeatedCloses` en cada corrida: los cierres
+traducidos de `atencion.conversacion.resuelta` cuya conversación (organización,
+canal, `correlation_id`) ya había cerrado antes en lo que la corrida leyó. El
+primero es el más antiguo por `event_time`, luego por orden de entrada. Se cuenta
+cuando el repetido cae en la ventana, así que dos pasos seguidos no lo informan
+dos veces. Un cierre sin `correlation_id` no es repetido. No toca el PBX ni los
+cierres nativos. Sale en la línea `step_done` del log de `bob-feeder`
+(`repeatedCloses`), como `supersededCalls`. La cifra no cambia: el cierre
+repetido se sigue contando.
+
+**Límite.** Solo ve lo que la corrida leyó: la ventana más el contexto (24 h por
+defecto). Un primer cierre más viejo que eso no se ve, y su repetido no se informa.
+
+**Qué hacer si sale distinto de 0.** Hay conversaciones contadas dos veces en
+Sesiones y en Resueltos de ese paso. Preguntar a Federico por qué YCloud reenvía el
+cierre, y decidir si el alimentador lo deduplica como las llamadas del PBX.
+
