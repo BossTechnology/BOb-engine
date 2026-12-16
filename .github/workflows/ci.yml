@@ -159,6 +159,10 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/slice3-cell-state.test.mjs
+      - name: F-102 · bob_cell_rollup in one pass returns the F-76 rollup row for row
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: node --test --test-concurrency=1 tests/rollup-single-pass.test.mjs
       - name: P5 §6.3 · three roles, bob_ai_ro reads views only, no egress; the box check of objection 3
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres

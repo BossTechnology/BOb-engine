@@ -7191,3 +7191,59 @@ CI del PR, en PG 15. La corrida local en PG 17 se cortó a medias cuando se cay�
 Docker. Antes del corte, los tests de BObee fallaban con «Client has
 encountered a connection error», sin diagnosticar. Bob-New `38a3fb8`, con `npm test` y `BOB_REQUIRE_LIVE=1` contra la
 base de Febor ya actualizada: 588 pasan, 0 fallan.
+
+## F-102 · `bob_cell_rollup` en una sola pasada (16 dic)
+
+**Hallazgo, medido en una caja de cliente** (motor `main` `2d96ecb`, datos
+reales; aquí solo tiempos y conteos). Periodo de 3 días con todos los canales
+de la organización: `bob_cell_state` devuelve 152 118 filas en 273 ms,
+`bob_cell_row_total` tarda 709 ms, `bob_available_state` 4 ms y
+`bob_cell_rollup` 6 479 ms. bob-web lee el rollup con `statement_timeout` de
+5 s, así que el panel cae por tiempo y muestra «No se pudo leer bob».
+
+**Causa.** La definición de F-76 (`20261211200000`) arma cada lista de motivos
+con una subconsulta correlacionada que vuelve a recorrer el CTE `cell` entero
+(`unnest(reasons)`): una vez por (métrica, actor, canal) para los canales
+excluidos y otra por (métrica, actor) para el rollup. n, m y
+`coverage.excluded` hacen lo mismo sobre `per_channel`. Es cuadrático en las
+celdas del periodo.
+
+**Cambio.** `20261216100000_cell_rollup_single_pass.sql`, CREATE OR REPLACE
+con la misma firma, el mismo tipo de retorno, SECURITY INVOKER,
+`search_path = bob, public`, BEGIN ATOMIC y los mismos permisos (los conserva
+el CREATE OR REPLACE, como en F-76). Las celdas se leen una sola vez y se
+pliegan por (org, métrica, actor, canal, rango, lista de motivos), con su
+primer bucket, la suma y el provisional de las observadas. De ahí salen el
+rango por canal y por métrica, un solo `unnest` agregado por (métrica, actor,
+canal, rango, motivo) y por (métrica, actor, rango, motivo), y las listas con
+`array_agg(... ORDER BY canon NULLS LAST, pos, first_at, reason)`, el mismo
+orden de F-76. n, m y `excluded` salen de un GROUP BY sobre `per_channel` con
+FILTER. Donde la subconsulta no encontraba motivos daba `'{}'`; aquí se
+coalesce a `'{}'`. `bob_cell_state` no cambia. El contrato no cambia.
+
+**Equivalencia.** `tests/rollup-single-pass.test.mjs` crea la definición de
+F-76, leída de su propio archivo, con otro nombre dentro de una transacción
+que se deshace, y compara las dos como bob_app con el claim de cada tenant del
+fixture de dos tenants (mundo del Slice 3), con EXCEPT ALL en los dos
+sentidos: 2 tenants × 3 a 5 selecciones (todas, dos, una, ninguna, un canal
+ajeno) × 3 periodos. `text[]` y `jsonb` comparan con orden, así que un motivo
+o un canal excluido fuera de lugar es una diferencia. La prueba exige que haya
+filas, celdas observadas, rollups con más de un motivo y más de un canal
+excluido. También comprueba que la función sigue SECURITY INVOKER, STABLE,
+BEGIN ATOMIC, con el mismo `search_path`, el mismo tipo de retorno y EXECUTE
+solo para bob_app y authenticated.
+
+**Medido en local.** Contenedor propio `supabase/postgres:15.19.0.002`, cadena
+completa, mundo de `scripts/demo/bob-demo.sh --caja local` (28 días, cinco
+canales), todos los canales, como bob_app con el claim. La máquina estaba
+cargada con otros stacks; dos corridas intercaladas de cada una:
+
+| Periodo | celdas de `bob_cell_state` | `bob_cell_state` | F-76 | F-102 |
+|---|---|---|---|---|
+| 3 días | 233 280 | 1,3 s | 13,7 s / 11,2 s | 1,09 s / 1,17 s |
+| 7 días | 544 320 | 1,3 s | 25,6 s / 28,0 s | 2,79 s / 2,29 s |
+
+Las dos definiciones devuelven lo mismo en ese mundo (EXCEPT ALL en los dos
+sentidos: 0 y 0, a 3 y a 7 días). El rollup queda en el orden de
+`bob_cell_state` más un GROUP BY de sus filas. En la caja, con 152 118 celdas
+en 273 ms, se espera muy por debajo de 1 s; falta medirlo allí.
