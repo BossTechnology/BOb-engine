@@ -1,0 +1,1 @@
+- perf(db): `bob_sentiment_panel` pide a `bob_cell_state` solo ORGA y MECA (nueva forma de cinco argumentos; la de cuatro es esa con todas las métricas) y arma la mezcla en un GROUP BY en vez de un auto-join cuadrático; `bob_sentiment_rollup` deja de crecer con el cuadrado del periodo, con el mismo resultado fila a fila (F-108).

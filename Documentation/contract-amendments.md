@@ -7365,6 +7365,70 @@ de los 19 tests nuevos fallan.
 permisos de `bob_app` sobre `threshold_configs` son de tabla, así que la columna
 nueva ya le llega.
 
+## BOb-50 · M1 · El panel de sentimiento sin el cuadrado del periodo (16 dic)
+
+Migración `20261216130000_sentiment_panel_single_pass.sql`. Test:
+`tests/sentiment-panel-single-pass.test.mjs`.
+
+### F-108 · `bob_sentiment_rollup` crecía con el cuadrado del periodo
+
+**Hallazgo** (sesión del tablero en Bob-New, base local con datos inventados):
+`bob_sentiment_rollup` tardaba 58 ms en 9 h, 4,7 s en 7 días y 36 s en 17 días.
+bob-web lo lee con `statement_timeout` de 5 s, así que el panel cae. Repetido
+aquí con la semilla demo estirada a 35 días (cinco canales, sin peso): 1 día
+0,96 s, 3 días 4,7 s, 7 días 31,5 s.
+
+**Causa, con EXPLAIN.** El rollup lee `bob_sentiment_panel`, y el tiempo está ahí:
+
+1. La mezcla une `checked` consigo mismo por (canal, bucket). El planificador no
+   ve dentro de `bob_cell_state`, estima 10 filas y elige un nested loop: a 3
+   días, 4 320 × 4 320 = 18,6 M comparaciones (4,8 s de 5,5 s). Corría aunque la
+   organización no tuviera peso: el peso se miraba después del join.
+2. El panel necesita dos métricas y pedía a `bob_cell_state` todas, para tirar
+   el 96 % (233 280 celdas a 8 640 a 3 días). Con todas las métricas,
+   `bob_cell_state` tarda 12,9 s en 31 días en esa base.
+
+**Cambio.** Sin cambio de contrato:
+- `bob_cell_state(org, canales[], desde, hasta, métricas[])`, nueva: el cuerpo de
+  D55-a (`20261130100100`) tal cual, con dos filtros (las filas del catálogo y
+  los hechos que se vuelven celda son los de `métricas`; NULL es todas). Todo
+  hecho sigue contando como tráfico, así que la vivacidad de una celda no depende
+  de qué métricas se pidan. Mismo nombre: sigue habiendo una sola implementación.
+- `bob_cell_state(org, canales[], desde, hasta)`: misma firma y columnas; ahora
+  es la de cinco argumentos con NULL. Sus lectores reciben lo mismo.
+- `bob_sentiment_panel` pide solo ORGA y MECA, y arma la mezcla con un GROUP BY
+  por (canal, bucket) con FILTER; el HAVING conserva la regla del join (sin fila
+  mezclada si falta una de las dos fuentes). El resto del cuerpo es el de
+  `20261128110200`. `bob_sentiment_rollup` no cambia.
+- Permisos: CREATE OR REPLACE conserva los de las dos reemplazadas; la nueva se
+  concede como `bob_cell_state` (bob_app y authenticated).
+- `tests/slice8-anomalies.test.mjs` (25) contaba las llamadas por nombre; ahora
+  cuenta las de la firma de cuatro argumentos, que es lo que quería decir: el
+  envoltorio y su cuerpo comparten nombre.
+
+**Equivalencia.** El test crea las definiciones anteriores (celda de D55-a,
+panel y rollup del Slice 4), leídas de sus propios archivos, con otro nombre
+dentro de una transacción que se deshace, y compara panel, rollup y celda como
+bob_app con EXCEPT ALL en los dos sentidos: peso sin poner, 0 y 0,3 × cuatro
+selecciones × dos periodos. El mundo trae abstención, clasificador caído,
+etiqueta perdida, hueco de cuentas, bucket provisional, bucket sin MECA e
+interruptor encendido y apagado; el test exige haber visto cada caso. Visto
+fallar con un sabotaje de la regla de la mezcla (`ol >= 0`).
+
+**Medido en local** (stack propio del CLI, puerto aparte, semilla demo a 35 días,
+peso 0,3, todos los canales, como bob_app). La máquina estaba compartida con
+otros stacks y la medida varía con la carga:
+
+| Periodo | antes | después, carga ~14 | después, carga 28–37 |
+|---|---|---|---|
+| 3 días | 4,7 s | 0,44 s | — |
+| 7 días | 31,5 s | 0,87 s | — |
+| 31 días | no medido (> 1 min esperado) | 1,3 / 1,5 / 1,6 s | 2,3 / 3,1 / 6,9 s |
+
+El resto del costo es `bob_cell_state` de dos métricas (lee todas las
+proyecciones para el tráfico y la marca de agua del tenant). Falta medirlo sin
+carga y en la caja.
+
 ## BOb-50 · M4 · Las anomalías sobre una duración juzgan el promedio (16 dic)
 
 Migración `20261216160000_anomaly_duration_mean.sql`. Tests:
