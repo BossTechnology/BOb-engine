@@ -5106,10 +5106,161 @@ restored; the run after the last restore is green, 30 of 30.
 
 - **D55:** the switch (D55-a), the auto-off counted as `classifier_down`
   (D55-b), the consumer (D55-c), what the provider returns (D55-d), the
-  reference feeder's writer (D55-e), tests 22 and 23. Spec §9.
+  reference feeder's writer (D55-e), tests 22 and 23. Spec §9. *Built on
+  29 Nov: see «Slice 4 · D55, built (29 Nov), and F-62» below.*
 - **Federico:** the rule from RUM signals to a MECA state (F-62); acceptance of
   the three 0.6 proposals above.
 - **bob-web:** the panel, the weight's screen, the reading of `blended`.
+
+## Slice 4 · D55, built (29 Nov), and F-62
+
+Henry signed D55 on Relevo task 14 (the text is the one he signed: chat always enters
+the box; the relay, with no salt, no `miembro.id` and no phone, sends
+best-effort redacted text to a provider the customer already contracts; what
+comes back is untrusted, passes Presidio, and returns in the closed form, the
+five states plus `abstained` and `classifier_down`, asynchronously; `fallo` is
+never added to `abstencion`; the `sentimiento` switch is turned on only with
+the customer's written acceptance and switches itself off, visibly the same
+day, while the bench has not been re-run for the model and version in use;
+the signature turns nothing on). His one reading on the build: **the automatic
+switch-off is counted as `classifier_down`**, the spec's D55-b recommendation.
+
+Built test first on `release/febor-v2` (`f105457`), branch `slice4-d55`. Two
+migrations in `resto`, pushed by `bob_migrador`, in `bob` only, no SECURITY
+DEFINER, no grant to anon or PUBLIC; the install chain and its
+`install-chain.sha256` are unchanged:
+
+| | Contents |
+|---|---|
+| `20261130100000_slice4_d55_sentiment_switch` | `bob.sentiment_switch`, per `(org_id, channel_id)`: `switched_on` (default false), `acceptance_ref` (8+ characters, required to switch on), `changed_by`, `changed_at`. RLS on `org_id`; writes by `bob_app` under an admin's claim only; `authenticated` reads on/off by column grant; no TRUNCATE; nobody else. A trigger checks the channel is the organization's and stamps who and when; its function is executed by nobody |
+| `20261130100100_slice4_d55_cell_state_switch` | `CREATE OR REPLACE` of `bob_cell_state`, same signature and columns: a metric requiring `orga_conversation` (ORGA, `abstained`, `classifier_down`, `label_missing`) on a channel that declares it and whose switch is not on is `not_configured`, reason `sentiment_switch_off`, after the capability reasons |
+
+### Readings the build took (Henry to confirm; none is contract)
+
+1. **D55-a takes the spec's «to change it» option, a row in the database.**
+   The recommended option (no database object; the feeder drops
+   `orga_conversation`) cannot give test 22's reason: a dropped capability reads
+   `capability_not_declared:orga_conversation`, the same as a voice channel, and
+   nothing tells the two apart. The reason needs the database to know.
+2. **Off by default.** No row, or `switched_on = false`, is off. The signature
+   turns nothing on, and the switch is turned on only with the written
+   acceptance, so the build cannot assume one. On a box this changes what an
+   existing channel declaring `orga_conversation` shows: its ORGA cell and its
+   three label failures go from what they were to `not_configured`,
+   `sentiment_switch_off`, until someone records the acceptance. The fixtures
+   and the lab demo seed turn it on, from the declarations, with an invented
+   reference.
+3. **Per channel, not per source kind.** The signature says «por fuente»; the
+   spec says a per-channel row. A channel carries one source, so per channel
+   is at least as fine. Febor and `ycloud` are the scope by the signature, not
+   by a constraint.
+4. **The auto-off is not the switch.** Turning ORGA `not_configured` would hide
+   the failure counts (test 11) and make the auto-off silent. It is an
+   operations failure: the relay keeps the turns and reports them
+   `classifier_down`, the cell stays observed, the identity of §5 holds, and a
+   Slice 5 threshold on `classifier_down` breaches the same day (test 23). The
+   switch a person turns off is not a failure and does not breach.
+5. **What stays outside the database:** the bench (2 % lateral error, 70 %
+   accuracy, on redacted text), the model and version in use, the role address
+   for the provider's notices, the relay, Presidio, the term matcher on its
+   `internal: true` network. The relay has no role in `bob` (D55-e: a second
+   producer through the feeder, unchanged).
+6. **Who writes the switch:** `bob_app`, under its organization's claim with
+   `app_role = 'admin'` (review of #84, M2). The database checks that an
+   acceptance reference exists, not that the document is real.
+7. **A switch row naming another organization's channel** is refused by the
+   trigger (review of #84, Low 5), and the cell also reads the switch with the
+   channel's own organization. No constraint was added to `bob.channels`, so
+   as not to collide with Slice 4b.
+8. **Known limit, unchanged (§13 reading 5).** A bucket whose every turn failed
+   and that has no sentiment row reads `not_observed`, `no_liveness`, beside
+   non-NULL failure counts. Test 23 writes the observed zero the producer
+   should write in that case; whether the reference feeder writes it is still
+   the feeder's rule, not built here.
+
+### Tests, seen failing first
+
+`tests/slice4-sentiment.test.mjs`, «D55 · the sentimiento switch»: 22, 22b to
+22e, 23. Pushed before the migrations (commit `test(slice4): D55 tests 22 and
+23…`): CI's «Contracts, schema and naming» ran 36, **6 red** (the six above),
+30 green. Then green with the two migrations. 22e is a guard that discovers
+every function whose definition writes `sentiment_switch_off` and finds
+`bob_cell_state` alone (spec D55-a: one constant).
+
+### Review of #84 at `bd176f4` (29 Nov)
+
+Nothing Critical or High. Fixed test first in the two `20261130…` migrations;
+each new test was seen red once on `bd176f4` with the breakage planted (draft
+PR #86, closed unmerged), then green here.
+
+- **M2 · who may turn it on.** Writes to `bob.sentiment_switch` need the
+  claim's `app_role = 'admin'` (the claim the access-token hook copies from
+  `bob.users.role`), beside `org_id`: a viewer's claim, or one with no
+  `app_role`, writes nothing. The trigger stamps `changed_by` (the claim's
+  `sub`) and `changed_at`; on needs a `changed_by` (CHECK), and
+  `acceptance_ref` is at least 8 characters once trimmed. Tests 22c, 22d.
+  bob-web therefore has to carry the signed-in admin's `sub` and `app_role` in
+  the claim it writes under. Turning off by DELETE records no one; by UPDATE it
+  does.
+- **Low 5 · probing another organization's channel ids.** A trigger checks
+  that `(org_id, channel_id)` is a channel of that organization before the
+  foreign key runs, and refuses a missing channel and another organization's
+  with the same SQLSTATE and words, the owner included. No constraint is
+  added to `bob.channels` (Slice 4b, #85, merges after this). Test 22f.
+- **Low 6 · who reads the acceptance reference.** `authenticated` holds
+  column grants on `org_id`, `channel_id`, `switched_on` and `changed_at` only,
+  which `bob_cell_state` needs; `acceptance_ref` and `changed_by` are
+  `bob_app`'s. The tenancy suite's «unreadable by the API» discovery now reads
+  `has_any_column_privilege`, so a column grant counts as a read. Test 22g.
+- **M4 · F-62b proved little.** It now says what it is: the reference feeder
+  has **no RUM or MECA input path** (`kindOf` maps no such event,
+  `proj_sentiment` rows are `orga` by construction, nothing builds
+  `proj_rum_signals`), and the test pins that absence, red the day a path is
+  added. F-62a now also covers the actor cells, the threshold status and
+  BObee's view.
+- **M1 · the switch does not stop text going to the provider** —
+  *pendiente de confirmación de Henry.* Today the row only hides labels: the
+  relay that sends text does not exist in this repository and reads nothing
+  in `bob`. **The future relay MUST read `bob.sentiment_switch` and send
+  nothing for a channel that is off**, so the switch has one owner and the
+  database and the relay cannot disagree. How it reads it (a view for a role
+  of its own, or through the feeder) is P5's to decide, with D55-e.
+
+### F-62 · propuesto, aceptado por Henry (29 nov)
+
+Version A of the text Henry was given, accepted on 29 Nov («Avanza lo que más
+podamos de esta forma»). Henry can still change it before he gives the merge OK.
+
+> **F-62 · propuesto, aceptado por Henry (29 nov).** Mientras Federico no
+> entregue la regla que lleva las señales de `proj_rum_signals` a un estado de
+> sentimiento, ninguna función de la base ni del alimentador deriva un estado
+> MECA. El alimentador no escribe filas `source = 'meca'` ni
+> `proj_rum_signals`; MECA se pinta `not_observed` donde `meca_rum` está
+> declarada y el bucket está sellado, `pending` donde no hay rezago declarado,
+> y `not_configured` donde no se declara `meca_rum`, nunca cero. La mezcla
+> ORGA/MECA queda sin cifra (`blend_source_absent:meca`) y no se renormaliza.
+> Cuando Federico entregue la regla, entra como migración y reemplaza este
+> texto.
+
+The code already behaved so (F-60, spec §7), so nothing was built for it. Two
+tests pin it, «F-62 · MECA derives no state from RUM»: F-62a (RUM rows alone,
+on a sealed `meca_rum` channel, one with no lag and one without `meca_rum`:
+the three states above, no count, no share and no 0 in the panel, the cells,
+the blend and the rollup) and F-62b (the reference feeder, over both event
+fixtures and RUM-like and MECA-like events on the website, writes no
+non-ORGA sentiment row and no `proj_rum_signals`). Pushed alone on the code
+before the D55 migrations, where they pass, as a description of behaviour
+that exists should. Proposed for 0.6, to Federico; not accepted by him.
+
+### What is left
+
+- **Henry:** confirm readings 1 to 8; sign the new fingerprint before a box
+  installs the two migrations; F-62 can still change before the merge OK.
+- **Febor:** the written acceptance (Diana's mail of 19 Nov, unanswered on
+  28 Nov). Until it arrives, nothing is switched on.
+- **The relay, the bench, the consumer (D55-c), D55-d:** outside this
+  repository or outside Slice 4, as the spec says.
+- **Federico:** the MECA rule (F-62); acceptance of the 0.6 proposals.
 
 ## Task 3.7 · The vecinos adapter (28 Nov)
 
@@ -5552,6 +5703,164 @@ seudonimiza. Un nombre de una sola palabra también cumple esa forma, y la nota
 D47 de Bzzz dice que nada lo comprueba. Antes del alta, el script cuenta las
 formas de los valores (solo cifras, seudonimizados, con letras en claro) y para
 si hay letras en claro.
+## Febor B6 · `bob_autobotz_record_verification` moves into bob, for Bzzz's V15
+
+Found in the rehearsal of Febor's first install on model-01, 29 Nov 2026:
+Bzzz 8e7b793, engine d235954. `cadena` applied; the alta (B6) refused with
+rc=1, both findings V15, and rolled back. Bzzz commits cde0bef, 3bb0f5f,
+c411413 and b83c4e4 run V13 to V15 inside the alta's rehearsal, after the
+hand-over. V15 has two looks at SECURITY DEFINER code outside a neighbour's
+schemas:
+
+- text: a definer function owned by a superuser or a member of
+  `pg_read_all_data` / `pg_write_all_data`, outside bob, whose body, SQL body
+  or `SET search_path` names bob;
+- effect: a role that is not bob's and not a superuser, owner of any definer
+  function outside bob, that can reach something in bob.
+
+`public.bob_autobotz_record_verification` (RS-35) matched both: postgres's,
+definer, in public, writing `bob.autobotz`. The effect look listed the 42
+relations of bob because postgres can reach them, not because it owns them:
+the alta had already handed every one of them to `bob_migrador`. It is the
+only definer function postgres owns outside bob, so with it gone the effect
+look has no owner to name.
+
+The fix, release/febor-v1 only: `20261121195000_record_verification_into_bob.sql`
+moves it with `SET SCHEMA bob`, appended to the install chain, since only
+postgres can move it and bob_migrador cannot touch public. It keeps its body,
+its search_path, SECURITY DEFINER, and its ACL. The alta then hands it to
+bob_migrador, and V15 does not look inside bob. It fails on a box where the
+alta already ran (postgres holds no CREATE on bob there), so lab-02 and a
+port to main need another path.
+
+Guard: `scripts/owner-chain-check.mjs` §V runs both looks on the box layout
+(CI job "Chain applies as bob_migrador (O-3)"). The text look counts any owner
+that is not bob's, which is stricter than V15. The self-checks plant a definer
+function of postgres and one of supabase_admin, plus a relation of bob handed
+back to postgres, and each is seen. The guard was red on the commit before the
+fix.
+
+## Slice 4b · Topics and terms, the part that does not wait for D55 — built (29 Nov)
+
+Spec: `docs/slice-4b-topics.md` (#79). Henry's answers of 29 Nov: P1 a, P2 a,
+P3 b, P4 c, P5 a, P6 a, P7 a, P8 a, P9 a, P10 a, P11 a, P12 a; the P11 value,
+5, the same day. Built on `release/febor-v2` (`f105457`), test first. Three
+migrations in the resto, `20261201100000` to `20261201100200`, applied as
+`bob_migrador`; nothing in `supabase/provision/` and the install chain does not
+change. Tests: `tests/slice4b-topics.test.mjs` (database) and
+`tests/slice4b-terms.test.mjs` (the feeder's rules, no database).
+
+**Nothing of D55 is built:** no projection (`proj_topics_conversation`,
+`proj_topics_turn`, `proj_terms`), no read function, no row of
+`bob.cell_catalog`, no writer of terms. The count of eight does not move, so P1
+changes nothing yet. Guards G1 to G4, G16's projection half, G17, G18 and G20's
+database half wait with them.
+
+### Proposed for 0.6 · accepted by Henry, not by Federico
+
+1. **F-70 · three capabilities (P6 a) — contract change, §9.1.** The CHECK of
+   `channel_capabilities` goes from fourteen values to seventeen:
+   `topics_conversation`, `topics_turn` and `terms`. A voice channel that does
+   not declare `topics_turn` shows its questions and actions as «not
+   configured», by declaration and never by its channel type (Relevo task 10).
+   Proposed under 0.6, **aceptado por Henry** (29 Nov, his answer to P6). No
+   metric of the catalog requires them yet. `20261201100200`.
+2. **F-65 · the feeder writes one configuration datum (P2 a).** §1 and §9 say
+   configuration is written by `bob_app`. A proposed topic is written by the
+   feeder, through one named definer, `bob.topic_register_proposed(org, label)`,
+   and through nothing else.
+3. **F-64, its first half · the bob_app grants guard (§10).** A per-organization
+   configuration with a composite key (`bob.topics`, and every non-projection
+   table with a foreign key to it) holds SELECT, INSERT and UPDATE and no
+   DELETE; `bob.topic_rejections` is read-only for bob_app. The «eight» of §6
+   and §10 stays until a projection arrives.
+4. **F-68 · folding without an approved extension (P7 a).**
+   `bob.topic_label_norm` is `IMMUTABLE`, `lower()` and `translate()` over a fixed
+   map; `unaccent` is not installed. The feeder's copy is `feeder/terms.mjs`,
+   compared with it on a shared list (§12).
+5. **F-71, in part · text in bob (P9 a), retention and offboarding (P12 a).**
+   `topics.label` and `topic_rejections.label_norm` take drone text, redacted
+   upstream; the database cannot check it. `bob.topic_rejections_prune()`
+   (13 months by `last_seen_at`, not scheduled until the P5 timer exists) and
+   `bob.topic_registry_offboard(org)` run as their owner; no running role holds
+   DELETE.
+6. **F-72 · the first state is `proposed`, not `pending`.**
+7. **P11 a · the term minimum.** `bob.topic_config.term_min_count`, default 5
+   (Henry, 29 Nov), NULL allowed. That default is the one place the value is
+   set. An organization with no `topic_config` row, or with NULL, has declared
+   nothing and no term is written. The feeder applies it before writing
+   (`termsToWrite` in `feeder/terms.mjs`), folding and summing first; how it
+   reads the value is the drone's frontier (§12), not built.
+
+### Choices the build made, for Henry
+
+- **The version of the term list has no column.** §7 puts
+  `topic_config.term_list_version` behind a definer trigger, and P2 a allows one
+  definer in this slice. So each topic and alias carries `list_changes`, moved
+  by one by an invoker trigger when the row enters or leaves the drone's list,
+  and `bob.topic_term_list_version(org)` sums them. It moves by one per change,
+  and no role writes it, the owner included (G21).
+- **Who may propose.** A topic is born `proposed` only through the function
+  (the trigger checks that the writer is the table's owner); a person's topic
+  is born `registered`, a drone's `proposed`, nothing is born `retired`.
+- **`cap` on a rejection** is recorded only for `cap_reached`; NULL for the
+  other three reasons.
+- **The function holds the feeder to its claim** (F-22): another organization
+  than the claim's, or no claim, raises 42501. That is its only error.
+- **Term discards** are counted by distinct folded term, with two reasons the
+  spec does not list: `term_empty` and `min_count_not_declared`.
+- **The alias lock.** The two triggers and the function take the same advisory
+  lock per organization, so a label and an alias written at once cannot both
+  pass the collision check.
+
+### Seen failing first — in part
+
+Both test files were committed before the migrations (`396e844`). The pure
+file (`slice4b-terms`) was red locally, with no module. In CI (run
+46319092197) the schema job went red on the first guard that moved, the bob_app
+grants guard in `slice2-schema` («the registry discovery found nothing»), and
+the job stops at its first red step: **`slice3-cell-state` (the count of 17)
+and `slice4b-topics` did not run on that commit, so they were not seen red one
+by one.** A temporary commit that ran them first was not made: the edit of
+`.github/workflows/ci.yml` it needed was refused in that session, and it was
+left to Henry. The discovery guards (G6, G9, G13) carry a self-check that plants
+the spec's sabotage in a rolled-back transaction and must see it.
+
+### Review of 7ce2c95, applied
+
+No finding Critical or High. Applied in one commit, test first; each new test
+carries the breakage planted in a rolled-back transaction and must see it.
+
+- **M1 · a bad label is a row, never an error.** An empty label, or one over 120
+  characters once folded, was 22023, which aborts the tenant's batch and every
+  rebuild after it. Now it is a rejection row with a fifth reason,
+  `label_invalid` (its `label_norm` cut to 120), and the function returns NULL.
+  The length is measured after the fold, and a proposed label is stored with its
+  whitespace collapsed, so a label of 121 characters that folds to 3 is valid.
+  Planted: the version that raised.
+- **M2 · guards that could pass while broken.** The test header now says which
+  tests were seen red and which were not (above). The executors of
+  `topic_register_proposed`, the prune and the offboarding are read over
+  discovered roles, with a floor of the six, and a planted GRANT EXECUTE to
+  `bob_app` must be seen. G6 discovers its roles the same way (every role not a
+  superuser, not `pg_*`, not the owner nor a member of it) instead of a fixed
+  list.
+- **M3 · known gap: the 13-month retention of `topic_rejections` is not
+  enforced.** `bob.topic_rejections_prune()` exists and is tested, and nothing
+  calls it. There is no scheduled path in this repository that can call it
+  safely: the ghost reconciliation (`reconciliation/ghosts.mjs`) is driven by
+  the application's timer, which is not here (P5 §4), and runs as `bob_app`,
+  while the prune runs as the owner only. Follow-up: when the P5 timer exists,
+  it runs the prune as the owner (or a later decision gives it a named path),
+  with a test that the timer calls it; until then rejection rows accumulate,
+  one per label and reason.
+- **Low · the suite with `bob_migrador` as owner.** Not added. The only job
+  with that layout is «Chain applies as bob_migrador (O-3)», and running this
+  file there needs a step in `.github/workflows/ci.yml`, which this change does
+  not touch. The O-3 job already checks what matters about the definer on that
+  layout (owner, search_path, 0 V15 findings). For Henry: one step running
+  `tests/slice4b-topics.test.mjs` in that job, connecting as `supabase_admin`
+  like the R6 step.
 
 ## La foto de la cola: una novena proyección, `proj_queue_snapshot` (1 dic) **[PROPUESTA · la firma Federico]**
 
@@ -5629,6 +5938,16 @@ proyecciones de `20261118100200`. Está escrito en la cabecera de la migración.
   lo que comprobaban.** Se reescribieron.
 - **Informativo (§6.9).** Una foto de 10 min o más ya cuenta como vieja. Una
   cola sin foto en las últimas 24 h no aparece, ni siquiera como `not_observed`.
+
+**En `release/febor-v2` (rama `febor-v2-cola`).** La misma migración, con la
+versión `20261201110000`, encima de las seis migraciones de la release, de las
+que la última aplicada en Febor es `20261201100200`. La rama no lleva el feeder:
+el feeder se despliega desde main, como imagen. Por eso
+`tests/pbx-queue-snapshot.test.mjs` escribe aquí las filas como `bob_feeder`,
+con el claim del tenant y `proj_ensure_partition`, en vez de con `runFeeder`.
+Las pruebas de la tabla y de `bob_queue_state` son las de main. Las guardas de
+§6 (`contractProjectionNames`) y los cambios de `slice2-schema`, `slice2-feeder`
+y `vecinos-feeder` son los de #94.
 
 **Seguimiento de la revisión de #95: un NUL en el nombre de la cola (2 dic).** El
 texto de Postgres no admite el carácter NUL (error 22021). JSON sí lo admite, así
@@ -6702,6 +7021,11 @@ nuevo descubre el mismo hueco de F-99 en otras tablas. No se cierran aquí: la
 lista de abajo es la de hoy, `F100_OPEN` en `tests/tenancy.test.mjs`, y solo
 puede encogerse (una FK nueva sin `org_id` da rojo, y una de la lista que ya
 no aparece también, para que se borre su línea).
+`sentiment_switch_channel_id_fkey` (`bob.sentiment_switch`, D55, viene de
+`release/febor-v2` con BOb-49) entra en la lista, pero no es un hueco: el
+trigger `bob.sentiment_switch_stamp` comprueba (`org_id`, `channel_id`) y
+rechaza un canal de otra organización con 23503 (`ba01a17`, revisión de #84,
+Low 5). Lo fija el test 22f de `tests/slice4-sentiment.test.mjs`.
 
 Hoy son 23 FK, todas en `bob`, todas de una sola columna hacia una tabla que
 también tiene `org_id`:
@@ -6813,3 +7137,57 @@ como `bob_app` bajo el claim de A, y la RLS y las FK lo dejan pasar.
   vista.
 - Para T-8: el relay casa por la pareja (`org_id`, `channel_id`), no solo por
   `channel_id`.
+
+## F-101 · `main` aplica sobre Febor: `20261211210500` encuentra Verify en `public` o en `bob` (BOb-49, 16 dic)
+
+**Hallazgo.** `release/febor-v2` (`04cf13f`, lo que corre la caja de Febor) movió
+`bob_autobotz_record_verification(uuid, boolean, text)` de `public` a `bob` en la
+cadena (`20261121195000`, Febor B6). `main` no traía ese archivo, y
+`20261211210500_slice8_outbox_non_mutative.sql` nombra la función como
+`'public.…'::regprocedure` en sus dos bloques de ACL. Sobre la base de Febor,
+`resto` aplicaba hasta `20261211210400` y se paraba ahí («function
+public.bob_autobotz_record_verification(uuid,boolean,text) does not exist»).
+Con la release fusionada en `main`, lo mismo pasa desde cero, porque la cadena
+la mueve antes de `resto`. Una migración nueva posterior no sirve: `resto`
+aplica por versión, y `20261211210500` corre antes.
+
+**Decisión de Henry (16 dic), excepción a append-only.** Se edita
+`20261211210500` solo en sus dos bloques de ACL: la función se resuelve con
+`coalesce(to_regprocedure('public.…'), to_regprocedure('bob.…'))`, el REVOKE va
+sobre ese oid, y si no está en ninguno de los dos esquemas, la migración se
+para. El resto del archivo no cambia. En `public` (lab-02, model-01) hace lo
+mismo que antes. En `bob` (Febor, base vacía), `bob_migrador`, que es el dueño
+después del alta, revoca a todos los demás: A12 se mantiene. Los tests que
+llamaban a `public.bob_autobotz_record_verification` la llaman ahora en `bob`.
+
+**El sha256 cambia.** Antes:
+`ead78a42140f6eb5a5175e6cd970907798188cd48bd35b33708326f316674238`. Ahora:
+`d8bf7efd6b32f51a57c16340486197205bf2e0c926669db35d9c4832a39cd2d9`. lab-02,
+model-01 y CI ya tienen registrada la versión `20261211210500` con el valor
+anterior, y `resto` no la vuelve a aplicar. Nada se reaplica, pero la columna
+`sha256` de `bob.schema_migrations` deja de coincidir con el archivo en esas
+bases. Hoy ninguna comprobación compara esa columna.
+
+**Prerrequisito fuera de BOb-engine.** `20261209100000` necesita el rol
+`bob_evaluador`, que crea el alta de Bzzz (`bob_evaluador:1` en `bob.conf`,
+tarjeta BZZ-83). La base de Febor no lo tiene. Sin él, `resto` se para en
+`20261209100000` (a propósito: falla cerrada). Va antes de `resto`.
+
+**Abierto, solo documentado: lab-02 y model-01.** Con `20261121195000` en
+`install-chain.sha256` de `main`, `resto` se niega en una base cuya historia
+del CLI no la tiene («in the install chain and not applied: run step 1
+first»). Ahí `cadena` tampoco puede aplicarla: después del alta, `postgres` ya
+no tiene CREATE en `bob`. Es el «another path» que ya pedía la sección de
+Febor B6. No se arregla aquí.
+
+**Medido.** Stack propio `bob49` (supabase/postgres 17.6.1.136) armado desde
+una copia de `release/febor-v2`: `cadena` + alta + `resto` dan 34 y 24
+versiones, con máximos `20261121195000` y `20261201110000`, como en Febor.
+Después, con esta rama: el alta con `bob_evaluador`, `cadena` (sin cambios) y
+`resto`, que aplica las 14 en orden (`14 applied, 24 already recorded`).
+Resultado: Verify solo la ejecuta su dueño, y `owner-chain-check.mjs` no da
+hallazgos. Desde cero (`supabase db reset --no-seed` + `pnpm test`): manda el
+CI del PR, en PG 15. La corrida local en PG 17 se cortó a medias cuando se cayó
+Docker. Antes del corte, los tests de BObee fallaban con «Client has
+encountered a connection error», sin diagnosticar. Bob-New `38a3fb8`, con `npm test` y `BOB_REQUIRE_LIVE=1` contra la
+base de Febor ya actualizada: 588 pasan, 0 fallan.

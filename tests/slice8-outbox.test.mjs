@@ -67,7 +67,7 @@ async function refusal(sql, params = []) {
 // reads the claim). The claim stays for the rest of the transaction.
 async function verify(binding) {
   await db.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ org_id: TENANT_A })])
-  await db.query('SELECT public.bob_autobotz_record_verification($1, true, $2)', [binding, 'probe'])
+  await db.query('SELECT bob.bob_autobotz_record_verification($1, true, $2)', [binding, 'probe'])
 }
 
 // An Action response on `binding`, with a limit, verified, and an alert.
@@ -167,7 +167,7 @@ describe('§7.1 · admission records the ruling', () => {
       SELECT coalesce(r.rolname, 'PUBLIC') AS holder
         FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
         LEFT JOIN pg_roles r ON r.oid = a.grantee
-       WHERE p.oid = 'public.bob_autobotz_record_verification(uuid,boolean,text)'::regprocedure
+       WHERE p.oid = 'bob.bob_autobotz_record_verification(uuid,boolean,text)'::regprocedure
          AND a.grantee <> p.proowner AND a.privilege_type = 'EXECUTE'`)
     assert.deepEqual(rows, [])
   })
@@ -356,9 +356,9 @@ describe('§8 · guards', () => {
     await inTx(async () => {
       assert.equal(await refusal(sql), null, 'the check refuses a clean catalog')
       await grantFromAnother({
-        withOption: `GRANT EXECUTE ON FUNCTION public.bob_autobotz_record_verification(uuid, boolean, text)
+        withOption: `GRANT EXECUTE ON FUNCTION bob.bob_autobotz_record_verification(uuid, boolean, text)
                      TO s8_other_grantor WITH GRANT OPTION`,
-        toApp: `GRANT EXECUTE ON FUNCTION public.bob_autobotz_record_verification(uuid, boolean, text)
+        toApp: `GRANT EXECUTE ON FUNCTION bob.bob_autobotz_record_verification(uuid, boolean, text)
                 TO service_role`,
       })
       const e = await refusal(sql)

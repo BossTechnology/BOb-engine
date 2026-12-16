@@ -447,6 +447,10 @@ const F100_OPEN = [
   'response_rules_anomaly_rule_id_fkey on bob.response_rules',
   'response_rules_text_rule_id_fkey on bob.response_rules',
   'response_rules_threshold_id_fkey on bob.response_rules',
+  // From release/febor-v2 (D55, BOb-49). Not a hole: the trigger
+  // bob.sentiment_switch_stamp refuses a channel of another organization
+  // (ba01a17, 23503), pinned by test 22f of tests/slice4-sentiment.test.mjs.
+  'sentiment_switch_channel_id_fkey on bob.sentiment_switch',
 ]
 
 describe('F-99 · a tenant does not declare a capability on another tenant\'s channel', () => {

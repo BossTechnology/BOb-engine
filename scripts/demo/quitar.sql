@@ -3,8 +3,9 @@
 --
 -- Borra solo lo que lleva la marca de la semilla (la describe guardas.sql), con
 -- los mismos roles que la escribieron: las filas de proyección como bob_feeder,
--- los actores y canales como bob_app. Las capacidades y la mezcla se van con
--- su canal (ON DELETE CASCADE), y las refs con su actor.
+-- los actores y canales como bob_app. Las capacidades, la mezcla y el
+-- interruptor de sentimiento se van con su canal (ON DELETE CASCADE), y las
+-- refs con su actor.
 --
 -- Antes de borrar canales y actores, G9 busca en el catálogo toda llave
 -- foránea que apunte a bob.channels o bob.actors (descubiertas, no listadas) y
@@ -12,9 +13,9 @@
 -- de la semilla: turnos, skills, historial de refs, member_refs_seen, una
 -- proyección sin la marca, o lo que se agregue después. Sin eso, el ON DELETE
 -- CASCADE de esas tablas se las llevaría. Se cuentan como de la semilla solo:
--- las capacidades y la mezcla de un canal demo (son su configuración) y la ref
--- de un actor demo igual a su display_id. Si G9 se niega, la transacción entera
--- se deshace y no se borra nada.
+-- las capacidades, la mezcla y el interruptor de sentimiento de un canal demo
+-- (son su configuración) y la ref de un actor demo igual a su display_id. Si
+-- G9 se niega, la transacción entera se deshace y no se borra nada.
 --
 -- Las particiones mensuales que creó bob.proj_ensure_partition se quedan,
 -- vacías; son del mismo tipo que crea el alimentador y no pintan nada.
@@ -78,7 +79,8 @@ BEGIN
   LOOP
     EXECUTE format('SELECT count(*) FROM %s x WHERE x.%I = ANY ($1)%s', fk.tabla, fk.columna,
       CASE
-        WHEN fk.tabla IN ('bob.channel_capabilities'::regclass, 'bob.channel_actor_mix'::regclass)
+        WHEN fk.tabla IN ('bob.channel_capabilities'::regclass, 'bob.channel_actor_mix'::regclass,
+                          'bob.sentiment_switch'::regclass)
           THEN ' AND false'
         WHEN fk.tabla = 'bob.actor_external_refs'::regclass
           THEN ' AND NOT EXISTS (SELECT 1 FROM bob.actors a WHERE a.id = x.actor_id AND a.display_id = x.ref)'

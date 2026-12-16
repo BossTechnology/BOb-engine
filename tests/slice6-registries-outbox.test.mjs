@@ -106,7 +106,7 @@ async function ownerDoes(fn) {
 async function verifyOk(binding, org = TENANT_A) {
   await ownerDoes(() => db.query(`
     WITH c AS MATERIALIZED (SELECT set_config('request.jwt.claims', $2, true) AS x)
-    SELECT public.bob_autobotz_record_verification($1, true, 'probe') FROM c`,
+    SELECT bob.bob_autobotz_record_verification($1, true, 'probe') FROM c`,
   [binding, JSON.stringify({ org_id: org })]))
 }
 
@@ -270,11 +270,11 @@ describe('RS-33 · a failed verification raises an alert', () => {
   test('each failure is an alert; a success is not', async () => {
     await inTenantTx(async () => {
       assert.equal(await alerts(), 0)
-      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, false, 'reference not found')`, [AB5]))
+      await ownerDoes(() => db.query(`SELECT bob.bob_autobotz_record_verification($1, false, 'reference not found')`, [AB5]))
       assert.equal(await alerts(), 1)
-      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, false, 'still not found')`, [AB5]))
+      await ownerDoes(() => db.query(`SELECT bob.bob_autobotz_record_verification($1, false, 'still not found')`, [AB5]))
       assert.equal(await alerts(), 2)
-      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, true, 'resolved')`, [AB5]))
+      await ownerDoes(() => db.query(`SELECT bob.bob_autobotz_record_verification($1, true, 'resolved')`, [AB5]))
       assert.equal(await alerts(), 2)
       assert.equal(await state(AB5), 'ok')
     })
@@ -323,9 +323,9 @@ describe('RS-35 · a safe verification never causes a side effect', () => {
         ['request.jwt.claims', JSON.stringify({ org_id: TENANT_A })])
       const before = await counts()
       assert.ok('bob.outbound_queue' in before, 'the outbox is not among the tables found')
-      await db.query(`SELECT public.bob_autobotz_record_verification($1, true, 'resolved')`, [AB1])
+      await db.query(`SELECT bob.bob_autobotz_record_verification($1, true, 'resolved')`, [AB1])
       assert.deepEqual(await counts(), before)
-      await db.query(`SELECT public.bob_autobotz_record_verification($1, false, 'gone')`, [AB1])
+      await db.query(`SELECT bob.bob_autobotz_record_verification($1, false, 'gone')`, [AB1])
       const after = await counts()
       const changed = Object.keys(after).filter((k) => after[k] !== before[k])
       assert.deepEqual(changed, ['bob.alert_log'])
@@ -378,12 +378,12 @@ describe('RS-30, RS-31 · only Verify writes a verdict, and only with the databa
   test('Verify stamps its own time, and cannot reach another tenant\'s binding', async () => {
     await inTenantTx(async () => {
       // The tenant itself cannot (Slice 8, A12); the owner, under its claim, can.
-      assert.equal((await refusal(`SELECT public.bob_autobotz_record_verification($1, true, 'ok')`, [AB5]))?.code, '42501')
-      await ownerDoes(() => db.query(`SELECT public.bob_autobotz_record_verification($1, true, 'ok')`, [AB5]))
+      assert.equal((await refusal(`SELECT bob.bob_autobotz_record_verification($1, true, 'ok')`, [AB5]))?.code, '42501')
+      await ownerDoes(() => db.query(`SELECT bob.bob_autobotz_record_verification($1, true, 'ok')`, [AB5]))
       const { rows: [r] } = await db.query(
         'SELECT verified_at >= now() AND verified_at <= clock_timestamp() AS stamped FROM autobotz WHERE id = $1', [AB5])
       assert.equal(r.stamped, true)
-      assert.equal((await ownerDoes(() => refusal(`SELECT public.bob_autobotz_record_verification($1, true, 'x')`, [B_HOOK])))?.code, 'P0002')
+      assert.equal((await ownerDoes(() => refusal(`SELECT bob.bob_autobotz_record_verification($1, true, 'x')`, [B_HOOK])))?.code, 'P0002')
       const { rows } = await db.query(`SELECT count(*)::int AS n FROM pg_proc
         WHERE proname = 'bob_autobotz_record_verification' AND pronargs <> 3`)
       assert.equal(rows[0].n, 0, 'Verify still takes a caller-supplied time')
@@ -767,7 +767,7 @@ describe('The outbox · only a binding whose verification passed and is fresh ge
       const { rule, alert } = await actionFor(AB1)
       await db.query(`
         WITH c AS MATERIALIZED (SELECT set_config('request.jwt.claims', $2, true) AS x)
-        SELECT public.bob_autobotz_record_verification($1, false, 'gone') FROM c`,
+        SELECT bob.bob_autobotz_record_verification($1, false, 'gone') FROM c`,
       [AB1, JSON.stringify({ org_id: TENANT_A })])
       suppressedAs(await write(rule, alert, 's-1'), 'binding_failed')
       await db.query(`UPDATE autobotz SET verify_state = 'ok',

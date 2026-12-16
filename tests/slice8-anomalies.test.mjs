@@ -517,7 +517,7 @@ describe('§4.3 · an anomaly alerts the way a threshold does', () => {
       await db.query('UPDATE bob.autobotz SET rate_limit_per_hour = 1 WHERE id = $1', [AB5])
       await db.query(`
         WITH c AS MATERIALIZED (SELECT set_config('request.jwt.claims', $2, true) AS x)
-        SELECT public.bob_autobotz_record_verification($1, true, 'probe') FROM c`,
+        SELECT bob.bob_autobotz_record_verification($1, true, 'probe') FROM c`,
       [AB5, JSON.stringify({ org_id: TENANT_A })])
       const r = await rule({ cooldown_seconds: 300 })
       const act = await response(r, { type: 'action', autobotz_id: AB5 })

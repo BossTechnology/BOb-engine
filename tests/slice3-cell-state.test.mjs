@@ -198,9 +198,11 @@ describe('§4 · the catalog', () => {
       SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
        WHERE conname = 'channel_capabilities_capability_check'`)
     const accepted = new Set([...def.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]))
-    // F-29: thirteen; Slice 7 adds coverage_records (D-33 Q2, no metric requires it).
-    assert.equal(accepted.size, 14, 'F-29: thirteen capabilities and coverage_records')
+    // F-29: thirteen; Slice 7 adds coverage_records (D-33 Q2, no metric requires it);
+    // Slice 4b adds the three of P6 a (F-70), which no metric requires yet.
+    assert.equal(accepted.size, 17, 'F-29: thirteen capabilities, coverage_records and the three of F-70')
     assert.ok(accepted.has('coverage_records'))
+    for (const c of ['topics_conversation', 'topics_turn', 'terms']) assert.ok(accepted.has(c), c)
     for (const c of ['disambiguation', 'escalation', 'queue']) assert.ok(accepted.has(c), c)
     const unknown = (await catalog()).flatMap((k) => k.required_capabilities)
       .filter((c) => !accepted.has(c))
