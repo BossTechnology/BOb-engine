@@ -7247,3 +7247,31 @@ Las dos definiciones devuelven lo mismo en ese mundo (EXCEPT ALL en los dos
 sentidos: 0 y 0, a 3 y a 7 días). El rollup queda en el orden de
 `bob_cell_state` más un GROUP BY de sus filas. En la caja, con 152 118 celdas
 en 273 ms, se espera muy por debajo de 1 s; falta medirlo allí.
+
+## BOb-50 · Spec de Sesiones (16 dic)
+
+Spec: `docs/sesiones.md`. Solo documento; sin código ni migración.
+
+### F-107 · La definición de Sesión entra al contrato, y el alimentador no la puede contar todavía
+
+**Definición (Henry, 16 dic, tarjeta BOb-50).** «Sesión son las conversaciones
+que está atendiendo un agente». Se lee: cuenta conversaciones, no agentes;
+agente es humano o ASA; la que espera en cola no cuenta; una conversación es una
+sesión aunque la atiendan dos. Reemplaza «sesión es igual agente». Por confirmar
+por Henry (spec §6, preguntas 1 a 3).
+
+**Hallazgo.** El alimentador no sabe qué conversaciones están abiertas y
+atendidas en un instante. `atencion.conversacion.abierta` se descarta a
+propósito (`tests/feeder-febor-vocabulary.test.mjs:93-97`); no hay evento de
+toma ni traspaso a humano o ASA (`feeder/event-mapping.mjs:264-283`); la
+conversación solo se ve al cerrar; WhatsApp no tiene id de conversación. Ninguna
+proyección guarda conversaciones distintas atendidas: `handled` es por actor y
+al cierre, y `session_count` es el denominador del bucket. `agents_on_call` de
+la foto de la cola es solo voz, solo humanos y por cola.
+
+**Propuesta.** «Ahora»: una foto nueva por canal y bucket de las conversaciones
+abiertas y atendidas, que necesita un hecho de toma y suelta en `bzzz-vecinos`
+(pregunta a Federico, spec §6.4). Hoy, Semana y Mes: las conversaciones atendidas
+por primera vez en el periodo, contadas en el bucket de la primera atención, que
+se suma sin contar dos veces. Hasta entonces la casilla dice que no hay dato;
+nunca 0 (D-14).

@@ -57,6 +57,7 @@ Términos del proyecto y su significado exacto. Úsalos en código, commits, doc
 | `accounting_gap` | Motivo del panel: en un bucket sellado y observado de ORGA, `labelled + abstained + classifier_down + label_missing` no es `customer_turns`. Nada se renormaliza. | Spec Slice 4 §5 |
 | Interruptor de sentimiento (`bob.sentiment_switch`) | D55-a: por canal, apagado si ninguna fila dice encendido; encenderlo pide un admin (`app_role = 'admin'` en el claim), `acceptance_ref` (la referencia de la aceptación escrita del cliente, 8 caracteres o más) y deja anotado quién (`changed_by`) y cuándo. Apagado, ORGA y `abstained`, `classifier_down`, `label_missing` salen `not_configured` con el motivo `sentiment_switch_off`. El apagado automático por banco vencido no es el interruptor: cuenta como `classifier_down`. | Spec Slice 4 §9, §14 |
 | `blend_partial` | En el rollup de sentimiento, los canales que el peso no pudo mezclar en todo el marco (por ejemplo, sin `meca_rum`). | Spec Slice 4 §3.3 |
+| Sesión | Una conversación que un agente, humano o ASA, está atendiendo (Henry, 16 dic). Cuenta conversaciones, no agentes; la cola no cuenta; una conversación es una aunque la atiendan dos. En Hoy, Semana y Mes, propuesta: las atendidas por primera vez en el periodo. Sin cifra todavía: el alimentador no sabe qué conversaciones están abiertas y atendidas. | `docs/sesiones.md` (F-107) |
 
 ## Fuera de alcance
 Lo que este proyecto explícitamente NO hace.
