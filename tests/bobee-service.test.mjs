@@ -26,7 +26,7 @@ import {
 import { CONSULTAS, METRICS, STATES, ACTOR_TYPES, MAX_FILAS, describirCatalogo } from '../inferencia/catalogo.mjs'
 import { validarPlan } from '../inferencia/plan.mjs'
 import { crearServicio, RESPUESTAS } from '../inferencia/servicio.mjs'
-import { TIMEOUT_MS } from '../inferencia/consulta.mjs'
+import { TIMEOUT_MS, correrEnTenant } from '../inferencia/consulta.mjs'
 
 // A throwaway user, never a credential of a box. The password is the test's.
 const USUARIO = 'bobee_servicio_prueba'
@@ -173,6 +173,17 @@ describe('BS-1 · two tenants, one connection (the integration test of ADR 0003)
     const fijados = espia.consultas.filter((c) => /set_config\('statement_timeout'/.test(c.texto))
     assert.ok(fijados.length > 0)
     for (const c of fijados) assert.equal(c.params[0], '2000ms')
+  })
+
+  test('a query past its time is cut, says nothing of the base, and its connection is thrown away', async () => {
+    const pool = nuevoPool()
+    const pid = async () => (await correrEnTenant(pool, TENANT_A, 'SELECT pg_backend_pid() AS pid', []))[0].pid
+    const antes = await pid()
+    const t0 = performance.now()
+    await assert.rejects(correrEnTenant(pool, TENANT_A, 'SELECT pg_sleep(20)', [], { timeoutMs: 100 }),
+      (e) => e.motivo === 'base' && !/statement|timeout/.test(e.message))
+    assert.ok(performance.now() - t0 < 5_000)
+    assert.notEqual(await pid(), antes, 'the connection went back to the pool')
   })
 
   test('sabotage · the claim fixed with false and skipped on the second request: B is aborted', async () => {

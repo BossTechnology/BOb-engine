@@ -7697,3 +7697,58 @@ apaga la fuente.
 | El banco no vence; el apagado solo no escribe | SP-13 |
 | Sin plazo; una escritura fallida pierde etiquetas; un turno se envía dos veces | el drone o el libro no responden |
 | Se enciende sin aceptación; pasa una clave desconocida | relay.conf |
+
+## BOb-50 · T-4 · Los bordes del servicio de BObee (23 dic)
+
+Sin migración. Código: `inferencia/bordes/`, `inferencia/servidor.mjs`,
+`inferencia/main.mjs`. Pruebas: `tests/bobee-service-bordes.test.mjs` (BS-4, BS-5,
+BS-6, BS-9 y el contrato con `bob-web`) y un caso más en `tests/bobee-service.test.mjs`.
+
+**Apagado.** Sin `inferencia.conf`, o sin ninguna organización encendida, el servicio
+arranca solo con la dirección de GoTrue, contesta «no disponible» y no abre conexión
+a Presidio, al drone ni a la base. Nada lo despliega: faltan la imagen (F-93), el
+compose y la salida al drone (T-12), y el LOGIN de `bob_ai_ro` (§6.3).
+
+**Lo que los bordes fijan y la spec no decía [PROPUESTA].**
+- El contrato con el drone: `POST /v1/bobee/elegir` y `/redactar`, `202 {trabajo}`
+  mientras trabaja y `GET /v1/trabajos/<id>` para volver a preguntar. Cada respuesta
+  trae `modelo`. Diez segundos por viaje: `bob-web` espera 30 en total.
+- De Presidio solo se usa el analizador; el servicio tapa lo que encuentra. Las
+  posiciones se cuentan en puntos de código, como Python: con un emoji antes del dato,
+  contar como JavaScript dejaría cifras afuera.
+- La regla del banco es una sola, la de `feeder/relay/configuracion.mjs`.
+
+**Seguimientos del APTO de #118.** El límite de 2 s ya mira el resultado y que la
+conexión se tire. `timeoutMs` y `fijarClaim` siguen siendo costuras del núcleo, y
+`main.mjs`, el único que lo arma para una caja, no las pasa. La respuesta del drone
+se corta a 64 KiB antes de leerla. `bob-web` recibe solo las celdas, con el
+`channel_id` real, que es lo que su contrato pide.
+
+### F-116 · En la caja el token no trae la organización · ABIERTO (Henry)
+
+BQ-4 dice que el tenant sale del token validado. El GoTrue de la caja no tiene el
+hook que pone `org_id` (Bzzz, `INSUMOS_bob_en_la_caja_minimo_etapa_4.md`: «La
+organización no sale del JWT»; en Febor no hay ninguna variable de hook). Con la letra
+de la spec, BObee contestaría «no autorizado» a todo el mundo. Lo construido: GoTrue
+valida el token y, si no trae `org_id`, la organización es `BOB_ORG_ID`, la única de
+la caja y la misma con la que corre `bob-web`. Si trae una distinta, se rechaza. El
+cuerpo del request sigue sin contar (BS-7). Consecuencia: el servicio no comprueba que
+el usuario esté en `bob.users`, porque `bob_ai_ro` no puede leerla; eso lo hace
+`bob-web` antes de reenviar, y el servicio solo debe ser alcanzable desde él (BQ-5).
+
+**Sigue abierto F-98** (la vista tarda más que los 2 s): bloquea encender.
+
+**Sabotajes.** 32, cada uno en su copia del árbol, todos en rojo. Uno sobrevivió en la
+primera vuelta: una suma nula del resumen leída como 0. El código estaba bien y
+faltaba la prueba.
+
+| Qué se rompe | Qué prueba cae |
+|---|---|
+| Sale la pregunta cruda; posiciones UTF-16; hallazgos solapados o fuera del texto; Presidio con error | BS-4 |
+| Se ignora el interruptor o el banco; apagado pide el drone | BS-5, configuración |
+| La respuesta llega sin redactar | BS-6 |
+| La versión no se comprueba o no se recuerda | BS-9 |
+| Token rechazado, sin forma o de otra organización | GoTrue |
+| HTTP, CA ajena, trabajo con ruta, sin plazo, sin tope de bytes, estado ignorado | el drone |
+| Conteo como cifra, nulo como cero, alias a `bob-web`, sin tope de cuerpo o de cola | la puerta |
+| Sin aceptación, clave desconocida, contraseña en una variable | configuración |

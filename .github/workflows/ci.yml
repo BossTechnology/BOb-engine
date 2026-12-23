@@ -183,6 +183,8 @@ jobs:
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: node --test --test-concurrency=1 tests/bobee-service.test.mjs
+      - name: BObee service edges · BS-4, BS-5, BS-6, BS-9 and the contract with bob-web (built off, no database)
+        run: node --test --test-concurrency=1 tests/bobee-service-bordes.test.mjs
       - name: P5 Q6 (a) · the staged member refs, INSERT only for the feeder, under the tenant's claim
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
