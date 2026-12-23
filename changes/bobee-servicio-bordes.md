@@ -1,0 +1,1 @@
+- feat(bobee): los bordes del servicio de inferencia: GoTrue, Presidio, el drone por mTLS, el interruptor por organización con su banco, y `POST /preguntar` para `bob-web`; BS-4, BS-5, BS-6 y BS-9. Apagado: sin una organización encendida no abre conexión a Presidio, al drone ni a la base (BOb-50, T-4).

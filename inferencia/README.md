@@ -1,8 +1,9 @@
-# The inference service (BObee), its core
+# The inference service (BObee)
 
 The service that answers a BObee question in the box (`docs/bobee-inference.md`
-§2 to §5). This directory holds its core: the closed catalog, the plan's
-validation, the sealed transaction and the flow of one question. **Built off**:
+§2 to §7). This directory holds its core (the closed catalog, the plan's
+validation, the sealed transaction and the flow of one question) and its edges
+(GoTrue, Presidio, the drone, the switch and the door bob-web calls). **Built off**:
 nothing here runs on a box yet, nothing gives `bob_ai_ro` a login, and with no
 switch the service answers «no disponible» to every organization.
 
@@ -12,11 +13,17 @@ switch the service answers «no disponible» to every organization.
 | `plan.mjs` | `validarPlan`: what the model returns is checked against the catalog, strictly. No second attempt | §4.1 |
 | `consulta.mjs` | `correrEnTenant`: `BEGIN READ ONLY`, `statement_timeout`, the claim local and sealed with `bob.ai_tx_seal()`, the read-back, the query, `COMMIT`. On any failure, `ROLLBACK` and the connection is thrown away | §5 |
 | `servicio.mjs` | `crearServicio(...).preguntar({ token, cuerpo })`: the seven steps of §2, the limits and the logs | §2, §3 |
+| `bordes/gotrue.mjs` | `crearVerificador`: GoTrue checks the token; the organization is the token's or, on a box, `BOB_ORG_ID` | BQ-4, F-116 |
+| `bordes/presidio.mjs` | `crearPresidio`: asks the analyzer and replaces what it finds. The relay can use the same port | §7.1 |
+| `bordes/drone.mjs` | `crearDrone`: HTTPS with a client certificate, one deadline per trip, 64 KiB at most | §2, §7 |
+| `bordes/interruptor.mjs` | `inferencia.conf`: the switch per organization, the bench, and off by itself with another version | §7.2, §7.3 |
+| `bordes/pedir.mjs` | One bounded HTTP request, with no redirects | §3 |
+| `servidor.mjs` | `POST /preguntar` for bob-web, `GET /salud` | §9 |
+| `main.mjs` | The entry point: environment, files, exit code 2 when they are wrong | §3 |
 
 ## Ports
 
-GoTrue, Presidio and the drone enter as ports. This directory opens no network,
-calls no model and holds no key; the real adapters are T-4's.
+GoTrue, Presidio and the drone enter the core as ports; `bordes/` has the real ones.
 
 | Port | Shape |
 |---|---|
@@ -54,5 +61,37 @@ no Postgres error and no plan of the model reaches the user.
   latencies and the result, and never the question's text or the answer's, nor
   an error's message (§3, BS-8).
 
-The tests are `tests/bobee-service.test.mjs`, with their fakes in
-`tests/helpers-inferencia/`.
+The tests are `tests/bobee-service.test.mjs` (the core, against the base) and
+`tests/bobee-service-bordes.test.mjs` (the edges, against servers on loopback),
+with their fakes in `tests/helpers-inferencia/`.
+
+## Running it
+
+`node inferencia/main.mjs`. An image needs `inferencia/`, `feeder/relay/` (the
+bench's rule is one, shared with the relay) and the production dependencies.
+
+| Variable | |
+|---|---|
+| `BOB_GOTRUE_URL` | required, an origin |
+| `BOB_ORG_ID` | the organization of the box, as in bob-web |
+| `BOB_INFERENCIA_CONF` | the file of the switch; without it, everything is off |
+| `BOB_INFERENCIA_PUERTO` | 8080 |
+
+Only when an organization is switched on:
+
+| Variable | |
+|---|---|
+| `BOB_PRESIDIO_URL` | required, an origin |
+| `BOB_AI_RO_ENV_FILE` | required: the file that holds `BOB_AI_RO_CLAVE=<password>` |
+| `BOB_AI_RO_DB_HOST`, `_PORT`, `_NAME` | host required; 5432, `postgres` |
+| `BOB_DRONE_CA_FILE`, `BOB_DRONE_CERT_FILE`, `BOB_DRONE_KEY_FILE` | required, PEM files |
+
+```json
+{
+  "organizaciones": [{ "org_id": "00000000-0000-4000-8000-000000000000", "bobee": false }],
+  "drone": { "url": "https://drone.example.test" },
+  "banco": { "modelo": "modelo-ejemplo-1", "version": "banco-1", "fecha": "2026-01-01", "aprobado": false }
+}
+```
+
+Switching one on also needs `aceptacion`, `encendida_por` and `encendida_en`.
