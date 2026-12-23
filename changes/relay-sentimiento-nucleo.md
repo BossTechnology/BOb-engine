@@ -1,0 +1,1 @@
+- feat(relay): el núcleo del relay de sentimiento en `feeder/relay/`, con las dos llaves, Presidio antes de salir, etiquetas de forma cerrada y apagado solo por banco o versión; la fuente de texto, el drone y el libro son puertos. Apagado: `feeder/main.mjs` no lo importa. SP-1 a SP-6, SP-12 a SP-14 (BOb-50, T-8).
