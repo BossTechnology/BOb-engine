@@ -7633,3 +7633,67 @@ defecto). Un primer cierre más viejo que eso no se ve, y su repetido no se info
 Sesiones y en Resueltos de ese paso. Preguntar a Federico por qué YCloud reenvía el
 cierre, y decidir si el alimentador lo deduplica como las llamadas del PBX.
 
+## BOb-50 · T-8 · El núcleo del relay de sentimiento (23 dic)
+
+Sin migración. Código: `feeder/relay/` (`configuracion.mjs`, `canales.mjs`,
+`relay.mjs`). Pruebas: `tests/relay-sentimiento.test.mjs` (SP-1 a SP-6, SP-12,
+SP-13 y la mitad de código de SP-14) y un caso más en `tests/slice4-producer.test.mjs`.
+
+**Apagado.** `feeder/main.mjs` no lo importa. La fuente de texto, Presidio, el drone
+y el libro de etiquetas son puertos con falsos: no abre red, no tiene llaves y no
+escribe en ninguna tabla. Los adaptadores reales esperan a SQ-2 (F-82), SQ-3 (F-83)
+y SQ-10 (F-84), que son de Federico, y a que exista el drone. Por eso faltan SP-7 a
+SP-10 y SP-15 (piden `bob.orga_labels`) y la mitad de SP-14 que mira el compose.
+
+**Lo que el núcleo fija y la spec no decía [PROPUESTA].**
+- El drone dice su versión **antes** de que el relay pida un texto (`drone.version()`).
+  Con otra versión no sale ni un turno; la etiqueta que vuelve se comprueba igual.
+- La fuente tiene dos lecturas: las referencias de los turnos, sin texto, y el texto.
+  El texto solo se pide si hay turnos sin etiqueta y nada está apagado.
+- No se pide nada anterior a `encendida_en`: la aceptación no cubre lo de antes.
+- Un lote que no vuelve en 5 minutos se escribe como `classifier_down`.
+- Si se retira `orga_conversation` con un lote fuera, sus etiquetas se tiran.
+- El lote sale ordenado por la referencia opaca, no por la conversación.
+
+### F-113 · El relay «cada minuto» no cabe en `bob-feeder` como corre hoy · ABIERTO
+
+SQ-1 lo pone como un segundo ciclo del proceso de `bob-feeder`, SQ-8 pide un ciclo
+por minuto y §2 guarda las referencias en memoria. En la caja, `bob-feeder` hace una
+pasada y sale, cada 15 minutos por cron (Bob-New, `deploy/caja/compose.yml`). El
+núcleo sirve para los dos casos: `ciclo()` para un proceso que se queda, y `correr()`
+para uno que empuja, espera sus lotes y sale. Con el cron de hoy, una etiqueta tarda
+hasta unos 15 minutos y sale un lote de 100 turnos por canal en cada pasada, y el
+`label_lag` de 5 minutos (§6.2) queda corto. El apagado por versión distinta también
+vive en memoria: la pasada siguiente vuelve a preguntar la versión. Hay que decidir:
+un proceso que se queda, un cron propio, o aceptar los 15 minutos.
+
+### F-114 · `bob_feeder` no puede saber si un canal es de voz · ABIERTO
+
+§4.1 pide rechazar la voz al arrancar, pero `v_feeder_channel_map` no trae
+`channel_type` y `bob_feeder` no lee `bob.channels`. El núcleo usa una lista cerrada
+de fuentes de chat por `source_key`: solo `ycloud-<tenant>`, que es el alcance de
+D55. Lo que no está en la lista no arranca. Queda abierto si la vista debe traer el
+tipo de canal.
+
+### F-115 · El umbral del banco tiene dos cifras · ABIERTO (Henry)
+
+La firma de D55 (29 nov) dice «el banco en 2 % y 70 %». SQ-6, aceptada el 12 dic,
+dice 80 % de acierto y abstención entre 5 % y 25 %. El relay no juzga las cifras:
+exige un banco con `aprobado: true`, de la misma versión y de 90 días o menos.
+
+**Sabotajes.** 28, uno a uno sobre los tres ficheros, todos en rojo. Dos
+sobrevivieron en la primera vuelta y corrigieron las pruebas: SP-1 leía la
+configuración fuera de la prueba, y nada comprobaba que una versión ilegible no
+apaga la fuente.
+
+| Qué se rompe | Qué prueba cae |
+|---|---|
+| Una fuente apagada cuenta como encendida; se ignora la segunda llave; un lote retirado se escribe | SP-1, SP-2 |
+| Pasa la voz, un `source_key` por prefijo o el canal de otra organización | SP-3 |
+| Sale el texto crudo, la referencia real, la hora, el turno de un asesor o lo anterior a `encendida_en`; el lote no tiene tope | SP-4 |
+| Con Presidio caído sale el crudo o algo que no es texto | SP-5 |
+| Lista de etiquetas abierta, gana la última respuesta, modelo sin comprobar | SP-6 |
+| La versión no se pregunta, no se recuerda o se acepta un lote con dos | SP-12 |
+| El banco no vence; el apagado solo no escribe | SP-13 |
+| Sin plazo; una escritura fallida pierde etiquetas; un turno se envía dos veces | el drone o el libro no responden |
+| Se enciende sin aceptación; pasa una clave desconocida | relay.conf |

@@ -18,6 +18,11 @@ image's recipe is the `Dockerfile` at the root of this repository (Bzzz's
 Henry's). The entry point takes no `--help`: an argument it does not know exits 2
 with a `config_error`.
 
+`relay/` is the core of the sentiment relay (`docs/slice-4-sentiment-producer.md`):
+the customer's chat, redacted, to the drone, and closed labels back. **Built off**:
+`main.mjs` does not import it, and its text source, Presidio, drone and label ledger
+are ports with no real adapter yet.
+
 ## Invoking it
 
 The environment is defined in [`.env.example`](../.env.example). Secrets are

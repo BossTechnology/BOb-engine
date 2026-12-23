@@ -11,6 +11,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { connect, loadFixture, TENANT_A, TENANT_B } from './helpers/db.mjs'
+import { leerCanales } from '../feeder/relay/canales.mjs'
 
 let db
 
@@ -75,6 +76,23 @@ describe('SP-11 · the view of the two keys', () => {
 
       const cols = Object.keys((await db.query(`SELECT * FROM ${VIEW} LIMIT 1`)).rows[0])
       assert.deepEqual(cols, ['org_id', 'channel_id'])
+    })
+  })
+
+  test('the relay reads the channels and their second key as bob_feeder', async () => {
+    await inTx(async () => {
+      await db.query(`
+        INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, 'orga_conversation')`, [TENANT_A, CHANNEL_A])
+      await becomeRole('bob_feeder')
+      const canales = await leerCanales(db)
+      const de = (id) => canales.filter((c) => c.channel_id === id)
+      assert.equal(de(CHANNEL_A).length, 1)
+      assert.deepEqual(Object.keys(de(CHANNEL_A)[0]).sort(),
+        ['channel_id', 'declarada', 'org_id', 'source_key', 'tenant_slug'])
+      assert.equal(de(CHANNEL_A)[0].org_id, TENANT_A)
+      assert.equal(de(CHANNEL_A)[0].declarada, true)
+      assert.equal(de(CHANNEL_B)[0].declarada, false, 'a channel without the key is listed as undeclared')
     })
   })
 
