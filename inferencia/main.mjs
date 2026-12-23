@@ -14,6 +14,7 @@ import { crearServidor } from './servidor.mjs'
 import { crearVerificador } from './bordes/gotrue.mjs'
 import { crearPresidio } from './bordes/presidio.mjs'
 import { crearDrone } from './bordes/drone.mjs'
+import { esOrigen } from './bordes/pedir.mjs'
 import { crearInterruptor, leerConfiguracion, ErrorConfiguracion } from './bordes/interruptor.mjs'
 
 export const CLAVE = 'BOB_AI_RO_CLAVE'
@@ -35,7 +36,7 @@ export function leerEntorno(env, leer = (ruta) => readFileSync(ruta, 'utf8')) {
       if (e instanceof ErrorConfiguracion) throw e
       throw new ErrorConfiguracion(`${n} is not a url`)
     }
-    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password || u.search || u.hash || u.pathname !== '/') {
+    if (!esOrigen(u, ['http:', 'https:'])) {
       throw new ErrorConfiguracion(`${n} must be an http origin`)
     }
     return u.origin

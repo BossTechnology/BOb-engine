@@ -6,7 +6,7 @@
 
 import { motivoBanco } from '../../feeder/relay/configuracion.mjs'
 import { esUuid } from '../consulta.mjs'
-import { ErrorBorde } from './pedir.mjs'
+import { ErrorBorde, esOrigen } from './pedir.mjs'
 
 export class ErrorConfiguracion extends Error {}
 
@@ -54,7 +54,7 @@ export function leerConfiguracion(crudo) {
     soloClaves(conf.drone, ['url'], 'drone')
     let u
     try { u = new URL(conf.drone.url) } catch { throw new ErrorConfiguracion('drone.url is not a url') }
-    if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || u.pathname !== '/') {
+    if (!esOrigen(u, ['https:'])) {
       throw new ErrorConfiguracion('drone.url must be an https origin, with nothing after the port')
     }
   }

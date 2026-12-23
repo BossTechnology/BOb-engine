@@ -14,6 +14,11 @@ export class ErrorBorde extends Error {
   }
 }
 
+// An address with nothing but scheme, host and port: no credentials to leak and
+// no path that a request would be appended to.
+export const esOrigen = (u, protocolos) => protocolos.includes(u.protocol) &&
+  !u.username && !u.password && !u.search && !u.hash && u.pathname === '/'
+
 export function pedir(url, { metodo = 'GET', cabeceras = {}, cuerpo, agente, plazoMs, maxBytes }) {
   const u = new URL(url)
   const lib = u.protocol === 'https:' ? https : http
