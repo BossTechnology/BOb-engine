@@ -7752,3 +7752,28 @@ faltaba la prueba.
 | HTTP, CA ajena, trabajo con ruta, sin plazo, sin tope de bytes, estado ignorado | el drone |
 | Conteo como cifra, nulo como cero, alias a `bob-web`, sin tope de cuerpo o de cola | la puerta |
 | Sin aceptación, clave desconocida, contraseña en una variable | configuración |
+
+## BOb-50 · La spec del drone (24 dic) **[PROPUESTA · DQ-1 a DQ-9 las decide Henry]**
+
+`docs/drone.md`. Sin código ni migración. Henry contestó el 23 dic: Claude directo, el
+programa lo escribimos nosotros y el cliente opera el servidor. La spec recoge el
+contrato que `inferencia/bordes/drone.mjs` y los puertos del relay ya usan, y añade las
+rutas de sentimiento.
+
+### F-117 · El banco no ve un cambio en las instrucciones del drone · ABIERTO (Henry)
+
+El relay y el servicio de BObee comparan `modelo` con el del banco. Unas
+instrucciones nuevas con el mismo modelo cambian las respuestas y nada se apaga.
+Propuesta (DQ-2): el drone declara `<id del modelo>.<huella>`, que cabe en la forma que
+ya se exige, así que la caja no cambia.
+
+### F-118 · No está medido que 10 segundos alcancen para un viaje de BObee · ABIERTO
+
+`PLAZO_DRONE_MS` sale de repartir los 30 segundos de `bob-web`. La familia intermedia de
+hoy siempre razona antes de contestar. Se mide con el banco, antes de encender.
+
+### F-119 · La aceptación del cliente no nombra lo que retiene el proveedor · ABIERTO (Henry)
+
+Por defecto el proveedor borra entradas y salidas dentro de 30 días, y puede guardar
+hasta 2 años lo que sus sistemas marquen por uso indebido, también con un acuerdo
+de retención cero. Ni la ADR 0002 ni el pedido de aceptación a Febor lo dicen.
