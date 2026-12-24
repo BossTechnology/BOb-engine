@@ -7777,3 +7777,32 @@ hoy siempre razona antes de contestar. Se mide con el banco, antes de encender.
 Por defecto el proveedor borra entradas y salidas dentro de 30 días, y puede guardar
 hasta 2 años lo que sus sistemas marquen por uso indebido, también con un acuerdo
 de retención cero. Ni la ADR 0002 ni el pedido de aceptación a Febor lo dicen.
+
+### F-98 · RESUELTO por medición (24 dic): la vista de BObee cabe en los 2 s
+
+La entrada original pedía «medir en una caja». Medido en la caja de Febor (Postgres
+17.6, tres canales, carga 1,5), en transacciones `READ ONLY`, con
+`bob_cell_state` sobre un día UTC entero, el peor caso de la vista: 46 656 celdas.
+
+| Consulta del catálogo, sobre el día entero | Tiempo |
+|---|---|
+| `canales` | 161 ms (la primera, en frío) |
+| `estado_metrica` | 90 ms |
+| `celdas_por_estado` | 88 ms |
+| `resumen_hoy` | 97 ms |
+
+El plan es lineal: canales por métricas por buckets. Un canal solo tarda 32 ms. Extrapolando,
+los 2 s se alcanzarían hacia los 70 canales; es una cuenta, no una medida. Los 0,7 a 12 s
+de la entrada original salieron de un portátil cargado: repetida hoy ahí con carga
+90, la misma lectura pasó de 30 s. No hace falta migración ni subir el límite, y F-98 deja de
+bloquear el encendido. Se midió la función de debajo con la sesión de `postgres`, no la vista como
+`bob_ai_ro`, que sigue sin LOGIN.
+
+### F-120 · `estado_metrica` sin canal no cabe en 500 filas la mayor parte del día · ABIERTO (Henry)
+
+Devuelve una fila por canal y bucket: con tres canales pasa de 500 a las 13:55 UTC, 8:55
+en Colombia, y desde ahí contesta «demasiado amplio». Con un canal elegido no pasa nunca de 288.
+Además «hoy» es el día UTC, que en Colombia empieza a las 7 de la noche anterior.
+Opciones: (a) dejarlo, porque el mensaje ya pide acotar el canal; (b) que la consulta
+devuelva una fila por hora; (c) pedir siempre el canal. Se recomienda (b), con el
+día en la zona de la organización, antes de encender. Toca el catálogo de §4.2.

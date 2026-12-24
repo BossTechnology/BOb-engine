@@ -332,7 +332,7 @@ Están en `Documentation/contract-amendments.md`.
 
 **Fuera de esta spec:** temas y alucinaciones, que usarían el mismo drone con rutas
 nuevas (ADR 0005 y 0006); la salida de la caja hacia el drone (F-84, de Federico); la
-imagen del servicio de BObee (F-93); F-98; el umbral del banco (F-115); y el riesgo legal
+imagen del servicio de BObee (F-93); el umbral del banco (F-115); y el riesgo legal
 de la transferencia internacional, que es de Henry.
 
 **Consultado el 24 dic 2026, en la documentación pública del proveedor:** modelos y
