@@ -7752,3 +7752,57 @@ faltaba la prueba.
 | HTTP, CA ajena, trabajo con ruta, sin plazo, sin tope de bytes, estado ignorado | el drone |
 | Conteo como cifra, nulo como cero, alias a `bob-web`, sin tope de cuerpo o de cola | la puerta |
 | Sin aceptación, clave desconocida, contraseña en una variable | configuración |
+
+## BOb-50 · La spec del drone (24 dic) **[PROPUESTA · DQ-1 a DQ-9 las decide Henry]**
+
+`docs/drone.md`. Sin código ni migración. Henry contestó el 23 dic: Claude directo, el
+programa lo escribimos nosotros y el cliente opera el servidor. La spec recoge el
+contrato que `inferencia/bordes/drone.mjs` y los puertos del relay ya usan, y añade las
+rutas de sentimiento.
+
+### F-117 · El banco no ve un cambio en las instrucciones del drone · ABIERTO (Henry)
+
+El relay y el servicio de BObee comparan `modelo` con el del banco. Unas
+instrucciones nuevas con el mismo modelo cambian las respuestas y nada se apaga.
+Propuesta (DQ-2): el drone declara `<id del modelo>.<huella>`, que cabe en la forma que
+ya se exige, así que la caja no cambia.
+
+### F-118 · No está medido que 10 segundos alcancen para un viaje de BObee · ABIERTO
+
+`PLAZO_DRONE_MS` sale de repartir los 30 segundos de `bob-web`. La familia intermedia de
+hoy siempre razona antes de contestar. Se mide con el banco, antes de encender.
+
+### F-119 · La aceptación del cliente no nombra lo que retiene el proveedor · ABIERTO (Henry)
+
+Por defecto el proveedor borra entradas y salidas dentro de 30 días, y puede guardar
+hasta 2 años lo que sus sistemas marquen por uso indebido, también con un acuerdo
+de retención cero. Ni la ADR 0002 ni el pedido de aceptación a Febor lo dicen.
+
+### F-98 · RESUELTO por medición (24 dic): la vista de BObee cabe en los 2 s
+
+La entrada original pedía «medir en una caja». Medido en la caja de Febor (Postgres
+17.6, tres canales, carga 1,5), en transacciones `READ ONLY`, con
+`bob_cell_state` sobre un día UTC entero, el peor caso de la vista: 46 656 celdas.
+
+| Consulta del catálogo, sobre el día entero | Tiempo |
+|---|---|
+| `canales` | 161 ms (la primera, en frío) |
+| `estado_metrica` | 90 ms |
+| `celdas_por_estado` | 88 ms |
+| `resumen_hoy` | 97 ms |
+
+El plan es lineal: canales por métricas por buckets. Un canal solo tarda 32 ms. Extrapolando,
+los 2 s se alcanzarían hacia los 70 canales; es una cuenta, no una medida. Los 0,7 a 12 s
+de la entrada original salieron de un portátil cargado: repetida hoy ahí con carga
+90, la misma lectura pasó de 30 s. No hace falta migración ni subir el límite, y F-98 deja de
+bloquear el encendido. Se midió la función de debajo con la sesión de `postgres`, no la vista como
+`bob_ai_ro`, que sigue sin LOGIN.
+
+### F-120 · `estado_metrica` sin canal no cabe en 500 filas la mayor parte del día · ABIERTO (Henry)
+
+Devuelve una fila por canal y bucket: con tres canales pasa de 500 a las 13:55 UTC, 8:55
+en Colombia, y desde ahí contesta «demasiado amplio». Con un canal elegido no pasa nunca de 288.
+Además «hoy» es el día UTC, que en Colombia empieza a las 7 de la noche anterior.
+Opciones: (a) dejarlo, porque el mensaje ya pide acotar el canal; (b) que la consulta
+devuelva una fila por hora; (c) pedir siempre el canal. Se recomienda (b), con el
+día en la zona de la organización, antes de encender. Toca el catálogo de §4.2.

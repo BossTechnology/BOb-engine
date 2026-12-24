@@ -1,0 +1,1 @@
+- docs: spec del drone de IA (`docs/drone.md`): contrato con la caja, mTLS, qué no se guarda, versión con huella de instrucciones, pruebas DP-1 a DP-13 y la guía para el cliente que lo opera; hallazgos F-117 a F-119. PROPUESTA. F-98 resuelto por medición en una caja; F-120 abierto (BOb-50).
