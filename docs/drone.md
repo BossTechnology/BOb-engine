@@ -196,8 +196,9 @@ un cambio de modelo, pero no un cambio en lo que se le pide.
   la lee de un fichero, no de una variable, y no arranca si otros usuarios pueden leerlo.
 - **Los certificados vencen al año.** El drone lo avisa en `/salud` y en el registro
   desde 30 días antes. Vencido, la caja no conecta y se cuenta como `classifier_down`.
-- **Revocar** es quitar la huella del certificado de la lista del drone, o cambiar la
-  autoridad en la caja. No hay lista de revocación que consultar.
+- **Revocar** es firmar de nuevo con otra autoridad y cambiar `ca.pem` en los dos lados.
+  Cada autoridad es de un solo cliente y firma tres certificados: no hay lista de
+  revocación que consultar ni que olvidar (F-122).
 
 ---
 
@@ -255,8 +256,8 @@ duración de cada viaje y el gasto.
 
 ## 10 · Para el cliente: instalar y operar
 
-Esta sección se entrega al cliente con la imagen. Los comandos exactos llegan con el
-programa; aquí está qué se hace, en qué orden y cómo se sabe que quedó bien.
+Esta sección se entrega al cliente con la imagen. Los comandos de instalar y comprobar
+los corre CI contra la imagen en cada cambio (`drone/probar-imagen.sh`).
 
 **Lo que pone el cliente**
 1. **Un servidor solo para esto.** Propuesta, por confirmar con la imagen real: Linux
@@ -277,8 +278,24 @@ programa; aquí está qué se hace, en qué orden y cómo se sabe que quedó bie
 4. Guardar la llave de Claude en su fichero. No se envía por correo ni por chat.
 5. Arrancar y correr la comprobación.
 
-**Comprobar.** Un comando local revisa ficheros, permisos, vencimiento del certificado
-y salida al proveedor, y hace una petición con un texto inventado. No imprime secretos y su
+```bash
+sudo install -d -m 0750 -o 65534 -g 65534 /opt/drone/secrets
+# paso 3: la llave se queda aquí; nos envían solo /opt/drone/drone.csr
+sudo openssl req -newkey rsa:3072 -nodes -subj /CN=drone \
+  -keyout /opt/drone/secrets/drone.key -out /opt/drone/drone.csr
+# les devolvemos ca.pem y drone.pem: van en /opt/drone/secrets/
+# paso 4: pegar la llave de Claude en una sola línea, guardar y cerrar
+sudo nano /opt/drone/secrets/claude.key
+sudo chown -R 65534:65534 /opt/drone/secrets
+sudo chmod 0400 /opt/drone/secrets/claude.key /opt/drone/secrets/drone.key
+# paso 5, desde la carpeta del compose.yml, con DRONE_IMAGEN en su fichero .env
+docker compose up -d
+docker compose run --rm drone comprobar
+```
+
+**Comprobar.** El último comando revisa ficheros, permisos, vencimiento del certificado
+y salida al proveedor, y hace dos peticiones con textos inventados. Termina con
+`"que":"todo","bien":true`; si no, `error` dice qué parte falla. No imprime secretos y su
 salida se nos puede enviar. La prueba desde la caja la hacemos nosotros.
 
 **Operar**

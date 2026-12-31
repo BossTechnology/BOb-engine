@@ -20,3 +20,6 @@ Documentation/*
 
 # The documented environment of the feeder is tracked.
 !.env.example
+
+# the drone, its own package
+/drone/node_modules
