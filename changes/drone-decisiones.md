@@ -1,0 +1,1 @@
+- docs: spec del drone aceptada (DQ-1 a DQ-9) y las decisiones del 31 dic sobre F-120 y F-121; se corrige el motivo de F-121 y se propone el rango de abstención del banco con turnos neutros (BOb-50).
