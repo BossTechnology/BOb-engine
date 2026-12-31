@@ -1,0 +1,1 @@
+- feat: el programa del drone de IA (`drone/`), construido apagado: contesta el sentimiento de un turno y las dos preguntas de BObee por mTLS, sin guardar texto, con su imagen y su comprobación; el relay ya tiene su cliente. DP-1 a DP-13 en CI, sin llave ni proveedor. Hallazgos F-121 a F-123 (BOb-50).

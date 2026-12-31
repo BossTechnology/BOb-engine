@@ -7806,3 +7806,42 @@ Además «hoy» es el día UTC, que en Colombia empieza a las 7 de la noche ante
 Opciones: (a) dejarlo, porque el mensaje ya pide acotar el canal; (b) que la consulta
 devuelva una fila por hora; (c) pedir siempre el canal. Se recomienda (b), con el
 día en la zona de la organización, antes de encender. Toca el catálogo de §4.2.
+
+### BOb-50 · El programa del drone, construido apagado (24 dic)
+
+`drone/` cumple `docs/drone.md` §2 a §8. `tests/drone.test.mjs` (DP-1 a DP-13) lo
+levanta de verdad, con mTLS, y le habla con `inferencia/bordes/drone.mjs` y con
+`feeder/relay-bordes/drone.mjs`, el cliente del relay, que faltaba. El proveedor es un
+servidor local: **nadie ha llamado aún al modelo real**; ni la calidad de las etiquetas ni los
+tiempos (F-118) están medidos.
+
+Veinte sabotajes sobre copias. Diecinueve hicieron fallar su prueba: certificado no
+exigido, cualquier CN, forma abierta, sin tope de cuerpo, parada ignorada, modelo pedido en
+vez del que contestó, esfuerzo fuera de la huella, mensaje del proveedor en el código, lote
+que no vence, sin tope de lotes, sin tope de turnos a la vez, sin tope de BObee, segundo
+intento pasado el plazo, reintento con llave mala, etiqueta sin comprobar, respuesta sin
+tope, id de lote en la ruta, texto entre las instrucciones y ruta en el registro. El
+vigésimo, quitar la comprobación de que el lote sigue vivo, no falla: al vencer, el
+texto ya se borró, y son dos defensas para lo mismo.
+
+### F-121 · La escala no tiene neutro, y el drone manda lo neutro a `abstained` · ABIERTO (Henry)
+
+De `s0` a `s4` la pantalla dice Enojado, Insatisfecho, Satisfecho, Contento y Feliz. Un
+saludo, un dato o una pregunta no caben en ninguno. Las instrucciones los mandan a
+`abstained`, que en un chat de servicio puede ser la mayoría de los turnos, y el banco
+pide una abstención del 5 al 25 % (SQ-6): podría no pasar por eso. Opciones: (a) lo
+neutro es `abstained` y se sube el rango del banco; (b) lo neutro es `s2`, y «Satisfecho» pasa
+a incluir a quien no dijo nada; (c) una sexta salida para lo neutro, que toca el
+contrato. Se recomienda (a): no inventa satisfacción. Cambiarlo cambia la huella.
+
+### F-122 · Revocar un certificado del drone es cambiar de autoridad · RESUELTO en la spec
+
+`docs/drone.md` §7 hablaba de una lista de huellas que el programa no tiene. Cada
+autoridad es de un cliente y firma tres certificados: rehacerlos cuesta minutos y no deja
+una lista que alguien deba mantener.
+
+### F-123 · La imagen del feeder no lleva lo que el cliente del relay necesita · ABIERTO
+
+`feeder/relay-bordes/drone.mjs` usa `inferencia/bordes/pedir.mjs`, y el `Dockerfile` de la
+raíz copia solo `feeder/`. Hoy no pasa nada, porque nada lo importa. El ticket que dé al relay su
+punto de entrada tiene que decidir su imagen, junto con la del servicio de BObee (F-93).

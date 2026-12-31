@@ -1,0 +1,24 @@
+# The drone on the customer's server · docs/drone.md §10.
+# Nothing is written: read-only root, no volume but the secrets, no swap, no
+# core dumps. The firewall of the server, not this file, limits who gets in and
+# where it goes out.
+services:
+  drone:
+    image: ${DRONE_IMAGEN:?the image we handed over, by its digest}
+    restart: unless-stopped
+    read_only: true
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
+    ulimits: { core: 0 }
+    ports: ["8443:8443"]
+    environment:
+      DRONE_CLAUDE_KEY_FILE: /secrets/claude.key
+      DRONE_CA_FILE: /secrets/ca.pem
+      DRONE_CERT_FILE: /secrets/drone.pem
+      DRONE_KEY_FILE: /secrets/drone.key
+    volumes: ["/opt/drone/secrets:/secrets:ro"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }

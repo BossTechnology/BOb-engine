@@ -20,8 +20,9 @@ with a `config_error`.
 
 `relay/` is the core of the sentiment relay (`docs/slice-4-sentiment-producer.md`):
 the customer's chat, redacted, to the drone, and closed labels back. **Built off**:
-`main.mjs` does not import it, and its text source, Presidio, drone and label ledger
-are ports with no real adapter yet.
+`main.mjs` does not import it, and its text source, Presidio and label ledger are
+ports with no real adapter yet. `relay-bordes/drone.mjs` is the drone's: it shares
+`inferencia/bordes/pedir.mjs`, which the feeder's image does not carry (F-123).
 
 ## Invoking it
 

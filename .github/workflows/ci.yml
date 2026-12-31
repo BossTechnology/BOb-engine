@@ -239,6 +239,10 @@ jobs:
         run: node --test --test-concurrency=1 tests/slice4-producer.test.mjs
       - name: Slice 4 · the sentiment relay's core, SP-1 to SP-6, SP-12 to SP-14 (built off, no database)
         run: node --test --test-concurrency=1 tests/relay-sentimiento.test.mjs
+      - name: The drone, DP-1 to DP-13 against the box's own clients (no key, the provider is on loopback)
+        run: pnpm install --dir drone --ignore-workspace --frozen-lockfile && node --test --test-concurrency=1 tests/drone.test.mjs
+      - name: The drone's image, installed as docs/drone.md §10 says
+        run: ./drone/probar-imagen.sh
       - name: Slice 4b · the topic registry, the cap and its rejection row, the list version, the term minimum, the three capabilities (the part that does not wait for D55)
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
