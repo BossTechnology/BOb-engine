@@ -1,6 +1,7 @@
-# BOb v1 · El drone de IA — spec propuesta
+# BOb v1 · El drone de IA — spec
 
-**Estado: PROPUESTA (24 dic). Espera a Henry: DQ-1 a DQ-9.** Lo ya firmado no se
+**Estado: ACEPTADA por Henry el 31 dic, DQ-1 a DQ-9 con la opción recomendada
+(BOb-50).** Lo ya firmado no se
 vuelve a preguntar: la ADR 0002 (el drone es un VPS por cliente, toda conexión
 sale de la caja, Claude con la cuenta del cliente) y lo que Henry contestó el 23
 dic: Claude directo; **el programa lo escribimos nosotros y el cliente opera el
@@ -33,7 +34,7 @@ mirarlo antes de encender.
 
 ---
 
-## 1 · Preguntas para Henry (DQ-1 a DQ-9)
+## 1 · Lo que se decidió (DQ-1 a DQ-9, aceptadas el 31 dic)
 
 | | Pregunta | Recomendada | Alternativa |
 |---|---|---|---|
@@ -219,7 +220,9 @@ Ninguna de estas detiene a BOb ni toca los datos ya escritos.
 ## 9 · Pruebas de aceptación
 
 En `tests/drone*.test.mjs`, con un proveedor de prueba local. Ninguna prueba de CI
-llama a Claude ni necesita una llave.
+necesita una llave ni obtiene una respuesta de Claude. Una sola llega hasta la API:
+`drone/probar-imagen.sh` corre `comprobar` con una llave falsa y un texto inventado, y
+espera el rechazo.
 
 - **DP-1 · Habla con la caja real.** `crearDrone` de `inferencia/bordes/` y
   `crearRelay` completan sus viajes contra el drone levantado de verdad, con mTLS.
@@ -337,7 +340,7 @@ El servidor se paga aparte. El tope de gasto de la cuenta es la defensa, no esta
 ## 12 · Hallazgos, y lo que queda fuera
 
 - **F-117 · El banco no ve un cambio de instrucciones.** La caja compara solo el
-  modelo. Se resuelve en §5 sin tocar la caja, si Henry acepta DQ-2.
+  modelo. Se resuelve en §5 sin tocar la caja, con DQ-2, aceptada el 31 dic.
 - **F-118 · Nadie ha medido si 10 segundos alcanzan** para un viaje de BObee con la
   familia intermedia, que siempre razona. Si no alcanzan, hay que mover el reparto de los
   30 segundos de `bob-web` o usar la familia pequeña para elegir.

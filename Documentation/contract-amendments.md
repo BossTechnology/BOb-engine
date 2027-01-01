@@ -7798,7 +7798,7 @@ de la entrada original salieron de un portátil cargado: repetida hoy ahí con c
 bloquear el encendido. Se midió la función de debajo con la sesión de `postgres`, no la vista como
 `bob_ai_ro`, que sigue sin LOGIN.
 
-### F-120 · `estado_metrica` sin canal no cabe en 500 filas la mayor parte del día · ABIERTO (Henry)
+### F-120 · `estado_metrica` sin canal no cabe en 500 filas la mayor parte del día · DECIDIDO, sin aplicar
 
 Devuelve una fila por canal y bucket: con tres canales pasa de 500 a las 13:55 UTC, 8:55
 en Colombia, y desde ahí contesta «demasiado amplio». Con un canal elegido no pasa nunca de 288.
@@ -7806,6 +7806,17 @@ Además «hoy» es el día UTC, que en Colombia empieza a las 7 de la noche ante
 Opciones: (a) dejarlo, porque el mensaje ya pide acotar el canal; (b) que la consulta
 devuelva una fila por hora; (c) pedir siempre el canal. Se recomienda (b), con el
 día en la zona de la organización, antes de encender. Toca el catálogo de §4.2.
+
+**Henry eligió (b) el 31 dic.** No basta con el catálogo:
+- **El día** lo fija `bob.bob_ai_cell_state()`, que solo da el día UTC en curso. A las 8 de
+  la noche en Colombia ese día empezó hace una hora. Hace falta una migración, y esa
+  función lleva el sello por organización (F-80).
+- **No existe una zona de la organización.** La única es `threshold_configs.peak_timezone`,
+  una por umbral. Hay que decidir dónde vive.
+- **El valor de la hora** no es siempre una suma: en una métrica de tiempo cada celda ya es un
+  promedio. Además una hora puede mezclar estados, y no se puede esconder.
+
+Va en su propio PR.
 
 ### BOb-50 · El programa del drone, construido apagado (24 dic)
 
@@ -7824,7 +7835,7 @@ tope, id de lote en la ruta, texto entre las instrucciones y ruta en el registro
 vigésimo, quitar la comprobación de que el lote sigue vivo, no falla: al vencer, el
 texto ya se borró, y son dos defensas para lo mismo.
 
-### F-121 · La escala no tiene neutro, y el drone manda lo neutro a `abstained` · ABIERTO (Henry)
+### F-121 · La escala no tiene neutro, y el drone manda lo neutro a `abstained` · DECIDIDO, falta la cifra (Henry)
 
 De `s0` a `s4` la pantalla dice Enojado, Insatisfecho, Satisfecho, Contento y Feliz. Un
 saludo, un dato o una pregunta no caben en ninguno. Las instrucciones los mandan a
@@ -7833,6 +7844,14 @@ pide una abstención del 5 al 25 % (SQ-6): podría no pasar por eso. Opciones: (
 neutro es `abstained` y se sube el rango del banco; (b) lo neutro es `s2`, y «Satisfecho» pasa
 a incluir a quien no dijo nada; (c) una sexta salida para lo neutro, que toca el
 contrato. Se recomienda (a): no inventa satisfacción. Cambiarlo cambia la huella.
+
+**Henry eligió (a) el 31 dic.** Corrección: el motivo de arriba para subir el rango era
+equivocado. El banco mide la abstención sobre sus propios turnos, no sobre el tráfico, y
+muchos saludos en producción no lo hacen fallar. Lo que sí falta es que el banco pruebe lo
+neutro, porque sus 300 turnos no lo traen. **[PROPUESTA]** sumar 50 neutros y pasar el rango a
+15 % a 40 %: con 350 turnos lo correcto es abstenerse en 100, el 29 %, y un modelo perfecto no
+pasaría el 25 % de hoy. En pantalla, la abstención de un chat real puede ser alta, y es
+correcto que se vea.
 
 ### F-122 · Revocar un certificado del drone es cambiar de autoridad · RESUELTO en la spec
 
