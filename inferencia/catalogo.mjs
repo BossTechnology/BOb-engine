@@ -49,16 +49,33 @@ export const CONSULTAS = Object.freeze({
  LIMIT 501`,
   }),
 
+  // One row per channel and local hour (F-120). An hour can mix states: `state`
+  // is the one bob_cell_rollup would give (observed if any cell was, else the
+  // first of §3's order), and `estados` counts every one with its reasons, so
+  // nothing is hidden. valor adds the observed cells; for a duration that is
+  // the number of samples, and segundos_promedio is the mean (F-124).
   estado_metrica: Object.freeze({
-    descripcion: 'Por canal y bucket de hoy: estado, motivos y valor de una métrica para un tipo de actor.',
+    descripcion: 'Por canal y hora local de hoy: estado, desglose de estados con sus motivos, valor y, en una métrica de tiempo, el promedio en segundos. Para una métrica y un tipo de actor.',
     parametros: Object.freeze({ metric: p('metric'), actor_type: p('actor_type'), canal: p('canal', true) }),
     orden: Object.freeze(['metric', 'actor_type', 'canal']),
-    sql: `SELECT channel_id::text AS channel_id, bucket_start, state, reasons, value, provisional
-  FROM bob.v_ai_cell_state
- WHERE metric = $1
-   AND actor_type = $2
-   AND ($3::uuid IS NULL OR channel_id = $3::uuid)
- ORDER BY channel_id, bucket_start
+    sql: `SELECT channel_id::text AS channel_id, local_hour AS hora,
+       (array_agg(state ORDER BY array_position(
+          ARRAY['observed', 'not_applicable', 'not_configured', 'pending', 'not_observed'], state)))[1] AS state,
+       jsonb_agg(jsonb_build_object('state', state, 'reasons', reasons, 'celdas', celdas)
+                 ORDER BY state, reasons) AS estados,
+       sum(valor) AS valor,
+       round(sum(suma_ms) / nullif(sum(valor), 0) / 1000, 1) AS segundos_promedio,
+       bool_or(provisional) AS provisional
+  FROM (SELECT channel_id, hour_start, local_hour, state, reasons, count(*)::int AS celdas,
+               sum(value) FILTER (WHERE state = 'observed') AS valor,
+               sum(duration_sum_ms) AS suma_ms, bool_or(provisional) AS provisional
+          FROM bob.v_ai_cell_state
+         WHERE metric = $1
+           AND actor_type = $2
+           AND ($3::uuid IS NULL OR channel_id = $3::uuid)
+         GROUP BY channel_id, hour_start, local_hour, state, reasons) h
+ GROUP BY h.channel_id, hour_start, local_hour
+ ORDER BY h.channel_id, hour_start
  LIMIT 501`,
   }),
 
@@ -76,11 +93,12 @@ export const CONSULTAS = Object.freeze({
   }),
 
   resumen_hoy: Object.freeze({
-    descripcion: 'Por métrica y tipo de actor: la suma del valor en las celdas observadas y cuántas celdas hay en cada estado.',
+    descripcion: 'Por métrica y tipo de actor: la suma del valor en las celdas observadas, cuántas celdas hay en cada estado y, en una métrica de tiempo, el promedio en segundos.',
     parametros: Object.freeze({ canal: p('canal', true) }),
     orden: Object.freeze(['canal']),
     sql: `SELECT metric, actor_type, state, count(*)::int AS celdas,
-       sum(value) FILTER (WHERE state = 'observed') AS valor
+       sum(value) FILTER (WHERE state = 'observed') AS valor,
+       round(sum(duration_sum_ms) / nullif(sum(value) FILTER (WHERE state = 'observed'), 0) / 1000, 1) AS segundos_promedio
   FROM bob.v_ai_cell_state
  WHERE ($1::uuid IS NULL OR channel_id = $1::uuid)
  GROUP BY metric, actor_type, state

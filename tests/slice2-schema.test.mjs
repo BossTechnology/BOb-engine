@@ -391,6 +391,43 @@ async function durationReaders() {
   return rows.map((r) => r.reader)
 }
 
+// Each reader of proj_durations, over user and human rows and both measures in
+// one channel and bucket: every distribution comes back on its own.
+const SEPARADAS = {
+  v_ai_cell_state: () => inTx(async () => {
+    const { rows: [{ mes, t }] } = await db.query(`SELECT date_trunc('month', now())::date::text AS mes,
+      date_bin('5 minutes', now(), TIMESTAMPTZ '1970-01-01 00:00:00+00') AS t`)
+    await ensurePartition('bob.proj_durations', mes)
+    await db.query('UPDATE bob.organizations SET telemetry_started_at = now() WHERE id = $1', [TENANT_A])
+    for (const a of ['user', 'human']) {
+      await db.query(`INSERT INTO bob.channel_actor_mix (org_id, channel_id, actor_type, present)
+        VALUES ($1, $2, $3, true) ON CONFLICT (org_id, channel_id, actor_type) DO UPDATE SET present = true`, [TENANT_A, CHANNEL_A, a])
+    }
+    for (const c of ['response_time', 'resolution']) {
+      await db.query(`INSERT INTO bob.channel_capabilities (org_id, channel_id, capability)
+        VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [TENANT_A, CHANNEL_A, c])
+    }
+    const filas = [
+      ['interaction_duration', 'user', 5, 500_000],
+      ['response_time', 'human', 3, 30_000],
+      ['response_time', 'user', 2, 4_000],
+    ]
+    for (const [m, a, n, ms] of filas) {
+      await db.query(`INSERT INTO bob.proj_durations (org_id, channel_id, actor_type, measure,
+          bucket_start, n, sum_ms, hist_offset, sealed, source_watermark, feeder_version)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 0, true, now(), 'test')`, [TENANT_A, CHANNEL_A, a, m, t, n, ms])
+    }
+    await db.query('GRANT bob_ai_ro TO current_user')
+    await db.query('SET LOCAL ROLE bob_ai_ro')
+    await db.query(`SELECT set_config('request.jwt.claims',
+      json_build_object('org_id', $1::text, 'bob_tx', bob.ai_tx_seal())::text, true)`, [TENANT_A])
+    const { rows } = await db.query(`SELECT metric, actor_type, value::int AS n, duration_sum_ms::int AS ms
+      FROM bob.v_ai_cell_state WHERE channel_id = $1 AND bucket_start = $2 AND duration_sum_ms IS NOT NULL
+      ORDER BY 1, 2`, [CHANNEL_A, t])
+    assert.deepEqual(rows.map((r) => [r.metric, r.actor_type, r.n, r.ms]), filas)
+  }),
+}
+
 describe('§10 · never merged across actor_type or measure', () => {
   test('structural: actor_type and measure are NOT NULL and in the primary key', async () => {
     const { rows } = await db.query(`
@@ -410,8 +447,11 @@ describe('§10 · never merged across actor_type or measure', () => {
       t.todo('no view or function reads proj_durations yet; the floor lands with A-05b')
       return
     }
-    assert.fail(`readers found (${readers.join(', ')}): write the behavioural half over ` +
+    // A reader without its own check here fails: it has to be written.
+    const sinPrueba = readers.filter((r) => !(r in SEPARADAS))
+    assert.deepEqual(sinPrueba, [], 'readers without a behavioural check: write it over ' +
       'a fixture with user and human rows and both measures in one channel and bucket')
+    for (const r of readers) await SEPARADAS[r]()
   })
 })
 

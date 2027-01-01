@@ -21,6 +21,11 @@ const numero = (v) => {
   return Number.isFinite(n) ? n : null
 }
 
+// An hour of estado_metrica carries its reasons per state: the ones of the state
+// the cell is given with, each once.
+const motivosDe = (f) =>
+  [...new Set((f.estados ?? []).filter((e) => e.state === f.state).flatMap((e) => e.reasons ?? []))]
+
 // The cells an answer rests on, whatever the query. A query that counts cells
 // has no figure of a cell to give, so its value is null and never a zero.
 export function celdasDe({ consulta, parametros, filas, canales }) {
@@ -31,7 +36,7 @@ export function celdasDe({ consulta, parametros, filas, canales }) {
     actor_type: f.actor_type ?? parametros.actor_type ?? null,
     channel_id: f.channel_id ?? canal,
     state: f.state ?? parametros.state,
-    reasons: f.reasons ?? [],
+    reasons: f.reasons ?? motivosDe(f),
     value: numero(f.value ?? f.valor),
   }))
 }

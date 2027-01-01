@@ -36,7 +36,10 @@ export const RESPUESTAS = Object.freeze({
 export const INSTRUCCIONES_REDACCION =
   'Contesta en español con los conteos dados y nada más. Una celda not_observed ' +
   'no es un cero: di que no se observó. Una celda not_configured trae sus motivos: ' +
-  'dilos. Una celda pending todavía no se sabe. Los canales se nombran por su alias.'
+  'dilos. Una celda pending todavía no se sabe. Una hora puede mezclar estados: ' +
+  'dilo. En response_time, interaction_duration y health_latency el valor es la ' +
+  'cantidad de muestras, no el tiempo: el tiempo es segundos_promedio, y si no viene, ' +
+  'di que no lo tienes. Los canales se nombran por su alias.'
 
 const ahora = () => performance.now()
 
