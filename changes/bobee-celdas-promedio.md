@@ -1,0 +1,1 @@
+- feat: las celdas que BObee le da a bob-web traen `mean_seconds`, el promedio en segundos de una duración, aparte de la cantidad de muestras (BOb-50, F-124).
