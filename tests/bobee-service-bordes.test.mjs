@@ -255,8 +255,8 @@ describe('the door, as bob-web reads it', () => {
     ])
     assert.deepEqual(await (await levantar({ pool })).preguntar(), {
       http: 200, status: 'answered', answer: 'Hoy hubo 12.', cells: [
-        { metric: 'resolved', actor_type: 'human', channel_id: CANAL_A, state: 'observed', reasons: ['lag_not_declared'], value: 12 },
-        { metric: 'resolved', actor_type: 'human', channel_id: CANAL_A, state: 'not_observed', reasons: [], value: null },
+        { metric: 'resolved', actor_type: 'human', channel_id: CANAL_A, state: 'observed', reasons: ['lag_not_declared'], value: 12, mean_seconds: null },
+        { metric: 'resolved', actor_type: 'human', channel_id: CANAL_A, state: 'not_observed', reasons: [], value: null, mean_seconds: null },
       ],
     })
   })
@@ -265,11 +265,24 @@ describe('the door, as bob-web reads it', () => {
     const canales = { 'canal-1': CANAL_A }
     assert.deepEqual(celdasDe({ consulta: 'canales', parametros: {}, canales, filas: [{ channel_id: CANAL_A }] }), [])
     assert.deepEqual(celdasDe({ consulta: 'celdas_por_estado', parametros: { state: 'pending' }, canales, filas: [{ channel_id: CANAL_A, metric: 'resolved', celdas: 7 }] }),
-      [{ metric: 'resolved', actor_type: null, channel_id: CANAL_A, state: 'pending', reasons: [], value: null }])
+      [{ metric: 'resolved', actor_type: null, channel_id: CANAL_A, state: 'pending', reasons: [], value: null, mean_seconds: null }])
     assert.deepEqual(celdasDe({ consulta: 'resumen_hoy', parametros: { canal: 'canal-1' }, canales, filas: [{ metric: 'resolved', actor_type: 'asa', state: 'observed', celdas: 2, valor: '0' }] }),
-      [{ metric: 'resolved', actor_type: 'asa', channel_id: CANAL_A, state: 'observed', reasons: [], value: 0 }])
+      [{ metric: 'resolved', actor_type: 'asa', channel_id: CANAL_A, state: 'observed', reasons: [], value: 0, mean_seconds: null }])
     // The sum over no observed cell is NULL in the base: absent, not zero.
     assert.equal(celdasDe({ consulta: 'resumen_hoy', parametros: {}, canales, filas: [{ metric: 'resolved', actor_type: 'asa', state: 'not_observed', celdas: 2, valor: null }] })[0].value, null)
+  })
+
+  test('a duration gives its samples in value and its time in mean_seconds (F-124)', () => {
+    const canales = { 'canal-1': CANAL_A }
+    const celda = (fila, consulta = 'estado_metrica') => celdasDe({ consulta, parametros: { metric: 'response_time', actor_type: 'human' }, canales, filas: [fila] })[0]
+    const fila = { channel_id: CANAL_A, hora: '2026-12-31 08:00', state: 'observed', estados: [], valor: '10', segundos_promedio: '19.0', provisional: false }
+    for (const consulta of ['estado_metrica', 'resumen_hoy']) {
+      const c = celda(fila, consulta)
+      assert.deepEqual([c.value, c.mean_seconds], [10, 19], consulta)
+    }
+    // No sample: no time. A mean of zero seconds is a figure.
+    assert.equal(celda({ ...fila, valor: '0', segundos_promedio: null }).mean_seconds, null)
+    assert.equal(celda({ ...fila, segundos_promedio: '0.0' }).mean_seconds, 0)
   })
 
   test('a plan outside the catalog is rejected with a fixed text', async () => {

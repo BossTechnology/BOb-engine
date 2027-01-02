@@ -7880,10 +7880,13 @@ defecto de F-103 y F-111, en la cara de BObee; nadie lo vio porque sigue apagado
 `v_ai_cell_state` da también `duration_sum_ms`, `estado_metrica` y `resumen_hoy` dan
 `segundos_promedio`, y las instrucciones le dicen al modelo qué es cada uno.
 
-Quedan dos partes: `health_latency` sigue siendo una cantidad (F-104, falta la fuente), y el modelo
-tiene orden de decir que no tiene ese tiempo; y las celdas que la caja le da a bob-web llevan
-en `value` la cantidad de muestras, sin el promedio. Eso es contrato con bob-web: se decide
-antes de que esa pantalla pinte una duración.
+**Cambio de contrato con bob-web (Henry, 1 ene):** cada celda de la respuesta trae además
+`mean_seconds`, el promedio en segundos de una duración, o null. `value` no cambia. El lector de
+bob-web ignora los campos que no conoce, así que nada se rompe; pero hasta que lea
+`mean_seconds`, su pantalla pinta la cantidad de muestras.
+
+Queda una parte: `health_latency` sigue siendo una cantidad (F-104, falta la fuente), y el
+modelo tiene orden de decir que no tiene ese tiempo.
 
 **Visto de paso, sin arreglar.** La guarda de `slice2-schema` que busca lectores de
 `proj_durations` mira `prosrc`, que está vacío en una función `BEGIN ATOMIC`. Encontró esta vista,

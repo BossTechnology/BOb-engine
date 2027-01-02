@@ -387,7 +387,9 @@ CI sin que nadie lo notara (F-92).
 
 - **La pantalla de BObee** en `bob-web`: la caja de la pregunta, la respuesta y,
   al lado, las celdas en las que se basó, pintadas con el mismo vocabulario de
-  Slice 3 (estado y motivos, el guion para `not_observed`).
+  Slice 3 (estado y motivos, el guion para `not_observed`). En una duración, la celda
+  trae en `value` la cantidad de muestras y en `mean_seconds` el promedio en segundos;
+  `mean_seconds` es null en cualquier otra métrica y cuando no hay muestras (F-124).
 - **Una ruta de servidor** que recibe la pregunta del usuario con su sesión de
   GoTrue y la reenvía al servicio por la red interna con el JWT del usuario
   (BQ-4). La ruta no tiene `bob_ai_ro`, no habla con el drone y no conoce el

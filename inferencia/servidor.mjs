@@ -27,7 +27,9 @@ const motivosDe = (f) =>
   [...new Set((f.estados ?? []).filter((e) => e.state === f.state).flatMap((e) => e.reasons ?? []))]
 
 // The cells an answer rests on, whatever the query. A query that counts cells
-// has no figure of a cell to give, so its value is null and never a zero.
+// has no figure of a cell to give, so its value is null and never a zero. For a
+// duration value is the number of samples; its time is mean_seconds, null for
+// any other metric and when there is no sample (F-124).
 export function celdasDe({ consulta, parametros, filas, canales }) {
   if (consulta === 'canales') return []
   const canal = parametros.canal ? canales[parametros.canal] : null
@@ -38,6 +40,7 @@ export function celdasDe({ consulta, parametros, filas, canales }) {
     state: f.state ?? parametros.state,
     reasons: f.reasons ?? motivosDe(f),
     value: numero(f.value ?? f.valor),
+    mean_seconds: numero(f.segundos_promedio),
   }))
 }
 
