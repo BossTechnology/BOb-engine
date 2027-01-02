@@ -50,6 +50,11 @@ jobs:
     name: Migrations apply from an empty database
     runs-on: ubuntu-latest
     steps:
+      # Linux hands out 32768-60999 to outgoing connections, and the stack
+      # listens on 54320-54329. A connection that took one of them first broke
+      # `supabase start` (F-125). mailpit is left out: no test reads mail.
+      - name: Keep the stack's ports out of the ephemeral range
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
@@ -61,7 +66,7 @@ jobs:
           version: ${{ env.SUPABASE_CLI_VERSION }}
       - run: pnpm install --frozen-lockfile
       - name: Start the local stack
-        run: supabase start
+        run: supabase start -x mailpit
       - name: Apply the full chain from scratch
         run: supabase db reset --no-seed
       # A reset that skips a misnamed migration still exits 0, so the step
@@ -75,6 +80,8 @@ jobs:
     name: Tenancy (build-blocking · ID-10 to ID-12)
     runs-on: ubuntu-latest
     steps:
+      - name: Keep the stack's ports out of the ephemeral range
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
@@ -85,7 +92,7 @@ jobs:
         with:
           version: ${{ env.SUPABASE_CLI_VERSION }}
       - run: pnpm install --frozen-lockfile
-      - run: supabase start
+      - run: supabase start -x mailpit
       - run: supabase db reset --no-seed
       - name: ID-10, ID-11, ID-12
         env:
@@ -96,6 +103,8 @@ jobs:
     name: Contracts, schema and naming
     runs-on: ubuntu-latest
     steps:
+      - name: Keep the stack's ports out of the ephemeral range
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       # The whole history: the fragment check diffs the PR from its merge base.
       - uses: actions/checkout@v5
         with:
@@ -121,7 +130,7 @@ jobs:
       # Before the stack: it needs node, git and pg's helpers, not the database.
       - name: The fragment guard · one new changes/*.md of one line, seen red without it, empty, or doubled
         run: node --test --test-concurrency=1 tests/changes-fragment.test.mjs
-      - run: supabase start
+      - run: supabase start -x mailpit
       - run: supabase db reset --no-seed
       - name: SR-1, SR-2, PR-9, R-01 to R-03, BR-3, D-16
         env:
@@ -280,6 +289,8 @@ jobs:
     name: Availability (FR-20 to FR-23)
     runs-on: ubuntu-latest
     steps:
+      - name: Keep the stack's ports out of the ephemeral range
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
@@ -290,7 +301,7 @@ jobs:
         with:
           version: ${{ env.SUPABASE_CLI_VERSION }}
       - run: pnpm install --frozen-lockfile
-      - run: supabase start
+      - run: supabase start -x mailpit
       - run: supabase db reset --no-seed
       - name: FR-20 is the single most important rule in the acceptance suite
         env:
@@ -313,6 +324,8 @@ jobs:
     env:
       INSTALAR_SIN_FIRMA: ci
     steps:
+      - name: Keep the stack's ports out of the ephemeral range
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
@@ -329,7 +342,7 @@ jobs:
           sed -i 's/^major_version = 15$/major_version = 17/' supabase/config.toml
           mkdir -p supabase/.temp && echo 17.6.1.136 > supabase/.temp/postgres-version
           sed -i '/\[auth.hook.custom_access_token\]/,/^enabled/ s/^enabled = true/enabled = false/' supabase/config.toml
-          supabase start
+          supabase start -x mailpit
           rmdir supabase/migrations && mv "$RUNNER_TEMP/chain" supabase/migrations
           docker ps --format '{{.Image}}' | grep -E 'supabase/postgres:' | tee /dev/stderr | grep -q ':17.6.1.136$'
       - name: The rehearsal uninstall leaves model-01 as before its first install
@@ -346,6 +359,8 @@ jobs:
     env:
       INSTALAR_SIN_FIRMA: ci
     steps:
+      - name: Keep the stack's ports out of the ephemeral range
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
@@ -364,7 +379,7 @@ jobs:
           sed -i 's/^major_version = 15$/major_version = 17/' supabase/config.toml
           mkdir -p supabase/.temp && echo 17.6.1.136 > supabase/.temp/postgres-version
           sed -i '/\[auth.hook.custom_access_token\]/,/^enabled/ s/^enabled = true/enabled = false/' supabase/config.toml
-          supabase start
+          supabase start -x mailpit
           rmdir supabase/migrations && mv "$RUNNER_TEMP/chain" supabase/migrations
           docker ps --format '{{.Image}}' | grep -E 'supabase/postgres:' | tee /dev/stderr | grep -q ':17.6.1.136$'
       # No password on a command line: instalar-bob.sh reads it from a file, as
