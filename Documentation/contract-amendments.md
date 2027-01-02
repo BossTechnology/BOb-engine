@@ -7891,3 +7891,12 @@ modelo tiene orden de decir que no tiene ese tiempo.
 **Visto de paso, sin arreglar.** La guarda de `slice2-schema` que busca lectores de
 `proj_durations` mira `prosrc`, que está vacío en una función `BEGIN ATOMIC`. Encontró esta vista,
 pero no ve `bob_cell_state`, `bob_cell_rollup` ni las demás funciones que ya la leen.
+
+### F-125 · CI perdía la carrera por sus propios puertos · RESUELTO
+
+`supabase start` falló en #136, #137, #138 y main con «address already in use»: dos veces en el
+54322 (la base) y dos en el 54324 (el correo de prueba). Los puertos 54320 a 54329 caen en el rango
+que Linux reparte a las conexiones salientes, y alguna del propio servidor de CI los tomaba
+antes. Ahora cada trabajo los reserva antes de arrancar, y no se levanta el correo de prueba, que
+ninguna prueba lee. `supabase/config.toml` no cambia: también viaja a las cajas. Una prueba
+de `ci-coverage` exige las dos cosas en cada trabajo que arranque la base.

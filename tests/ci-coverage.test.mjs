@@ -174,4 +174,17 @@ describe('the build runs every guard it contains', () => {
       'a setup-cli step does not read SUPABASE_CLI_VERSION. Omitted, it falls ' +
       'back to the lockfile and then to "latest":\n  ' + stray.join('\n  '))
   })
+  // F-125. A job that starts the stack reserves its ports first: an outgoing
+  // connection of the runner can hold one otherwise, and `supabase start` dies.
+  test('every job that starts the stack reserves its ports before, and leaves mailpit out', () => {
+    const jobs = readFileSync(WORKFLOW, 'utf8').split(/^jobs:/m)[1].split(/^ {2}(?=[\w-]+:\s*$)/m).slice(1)
+    const starts = jobs.filter((j) => /^[^#\n]*\bsupabase start\b/m.test(j))
+    assert.ok(starts.length > 0, 'the discovery is broken, not the workflow: no job starts the stack')
+    for (const j of starts) {
+      const name = j.split(':')[0]
+      const reserve = j.search(/^ {8}run: sudo sysctl -w net\.ipv4\.ip_local_reserved_ports=54320-54329$/m)
+      assert.ok(reserve >= 0 && reserve < j.search(/^[^#\n]*\bsupabase start\b/m), `${name} starts the stack without reserving its ports`)
+      for (const [line] of j.matchAll(/^[^#\n]*\bsupabase start\b.*$/gm)) assert.match(line, /-x mailpit\b/, `${name}: ${line.trim()}`)
+    }
+  })
 })

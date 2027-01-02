@@ -1,0 +1,1 @@
+- ci: cada trabajo reserva los puertos 54320 a 54329 antes de arrancar Supabase y no levanta el correo de prueba, para que no falle por un puerto ocupado (BOb-50, F-125).
