@@ -247,8 +247,11 @@ describe('the door, as bob-web reads it', () => {
   test('an answer, with its cells and the real channel', async () => {
     drone.responder = droneSano({ plan: { consulta: 'estado_metrica', parametros: { metric: 'resolved', actor_type: 'human' } } })
     const pool = poolFalso([
-      { channel_id: CANAL_A, bucket_start: hace(0), state: 'observed', reasons: ['lag_not_declared'], value: '12', provisional: true },
-      { channel_id: CANAL_A, bucket_start: hace(0), state: 'not_observed', reasons: null, value: null, provisional: false },
+      { channel_id: CANAL_A, hora: '2026-12-31 08:00', state: 'observed', valor: '12', segundos_promedio: null, provisional: true,
+        estados: [{ state: 'not_observed', reasons: ['no_liveness'], celdas: 3 }, { state: 'observed', reasons: [], celdas: 8 },
+          { state: 'observed', reasons: ['lag_not_declared'], celdas: 1 }] },
+      { channel_id: CANAL_A, hora: '2026-12-31 09:00', state: 'not_observed', valor: null, segundos_promedio: null, provisional: false,
+        estados: [{ state: 'not_observed', reasons: null, celdas: 12 }] },
     ])
     assert.deepEqual(await (await levantar({ pool })).preguntar(), {
       http: 200, status: 'answered', answer: 'Hoy hubo 12.', cells: [

@@ -154,16 +154,19 @@ solo lectura, como la imagen del alimentador.
 
 ### 4.2 Las consultas de arranque (BQ-3)
 
-`v_ai_cell_state` devuelve las celdas de hoy (UTC) de la organización del
-claim. Las cuatro consultas leen solo esa vista:
+`v_ai_cell_state` devuelve las celdas de hoy de la organización del claim. «Hoy»
+empieza a la medianoche de `organizations.time_zone`, UTC si nadie la fijó
+(F-120). Las cuatro consultas leen solo esa vista:
 
 | id | Parámetros | Qué devuelve |
 |---|---|---|
 | `canales` | ninguno | Los canales con celdas hoy, como alias. Siempre se corre primero |
-| `estado_metrica` | `metric`, `actor_type`, `canal` (opcional) | Por canal y bucket: estado, motivos y valor |
+| `estado_metrica` | `metric`, `actor_type`, `canal` (opcional) | Por canal y hora local: el estado de la hora con la regla de `bob_cell_rollup`, el desglose de estados con sus motivos, el valor y el promedio en segundos si es una duración |
 | `celdas_por_estado` | `state`, `metric` (opcional) | Cuántas celdas hay en ese estado, por canal y métrica |
-| `resumen_hoy` | `canal` (opcional) | Por métrica y `actor_type`: la suma de `value` en las celdas observadas y cuántas celdas hay en cada estado |
+| `resumen_hoy` | `canal` (opcional) | Por métrica y `actor_type`: la suma de `value` en las celdas observadas, cuántas celdas hay en cada estado y el promedio en segundos si es una duración |
 
+- **En una duración, `value` es la cantidad de muestras, no el tiempo** (F-124). El
+  tiempo va aparte, en `segundos_promedio`: la suma de los milisegundos entre las muestras.
 - **El vocabulario de la celda llega intacto al modelo.** Un `not_observed` no
   es un cero y un `not_configured` trae sus motivos. Lo que se le pide al modelo
   en el paso 6 incluye esa regla, y el banco (§7.2) tiene preguntas que la

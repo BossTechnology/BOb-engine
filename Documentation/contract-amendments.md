@@ -7798,7 +7798,7 @@ de la entrada original salieron de un portátil cargado: repetida hoy ahí con c
 bloquear el encendido. Se midió la función de debajo con la sesión de `postgres`, no la vista como
 `bob_ai_ro`, que sigue sin LOGIN.
 
-### F-120 · `estado_metrica` sin canal no cabe en 500 filas la mayor parte del día · DECIDIDO, sin aplicar
+### F-120 · `estado_metrica` sin canal no cabe en 500 filas la mayor parte del día · RESUELTO (1 ene)
 
 Devuelve una fila por canal y bucket: con tres canales pasa de 500 a las 13:55 UTC, 8:55
 en Colombia, y desde ahí contesta «demasiado amplio». Con un canal elegido no pasa nunca de 288.
@@ -7813,10 +7813,17 @@ día en la zona de la organización, antes de encender. Toca el catálogo de §4
   función lleva el sello por organización (F-80).
 - **No existe una zona de la organización.** La única es `threshold_configs.peak_timezone`,
   una por umbral. Hay que decidir dónde vive.
-- **El valor de la hora** no es siempre una suma: en una métrica de tiempo cada celda ya es un
-  promedio. Además una hora puede mezclar estados, y no se puede esconder.
+- **Una hora puede mezclar estados**, y no se puede esconder.
 
-Va en su propio PR.
+**Aplicado el 1 ene** (`20270101100000_org_time_zone_ai_hour.sql`). Henry eligió un campo en la
+organización: `organizations.time_zone`, UTC por defecto, comprobado por un trigger. Lo
+fija el operador; `bob_app` sigue sin escribir en esa tabla (F-46). La base da el día local y
+`estado_metrica` una fila por hora: 25 por canal como mucho, así que sin elegir canal caben
+20. El estado de la hora sigue la regla de `bob_cell_rollup`, y `estados` lleva el desglose.
+Los umbrales conservan su `peak_timezone`. Pruebas: `tests/org-time-zone.test.mjs`.
+
+**Corrección.** Aquí decía que en una métrica de tiempo cada celda ya es un promedio. Es falso:
+es la cantidad de muestras (F-103, F-111). Sumarla es correcto; leerla como tiempo, no (F-124).
 
 ### BOb-50 · El programa del drone, construido apagado (24 dic)
 
@@ -7835,7 +7842,7 @@ tope, id de lote en la ruta, texto entre las instrucciones y ruta en el registro
 vigésimo, quitar la comprobación de que el lote sigue vivo, no falla: al vencer, el
 texto ya se borró, y son dos defensas para lo mismo.
 
-### F-121 · La escala no tiene neutro, y el drone manda lo neutro a `abstained` · DECIDIDO, falta la cifra (Henry)
+### F-121 · La escala no tiene neutro, y el drone manda lo neutro a `abstained` · DECIDIDO
 
 De `s0` a `s4` la pantalla dice Enojado, Insatisfecho, Satisfecho, Contento y Feliz. Un
 saludo, un dato o una pregunta no caben en ninguno. Las instrucciones los mandan a
@@ -7851,7 +7858,7 @@ muchos saludos en producción no lo hacen fallar. Lo que sí falta es que el ban
 neutro, porque sus 300 turnos no lo traen. **[PROPUESTA]** sumar 50 neutros y pasar el rango a
 15 % a 40 %: con 350 turnos lo correcto es abstenerse en 100, el 29 %, y un modelo perfecto no
 pasaría el 25 % de hoy. En pantalla, la abstención de un chat real puede ser alta, y es
-correcto que se vea.
+correcto que se vea. **Henry confirmó las dos cifras el 1 ene:** 50 neutros y 15 % a 40 %.
 
 ### F-122 · Revocar un certificado del drone es cambiar de autoridad · RESUELTO en la spec
 
@@ -7864,3 +7871,20 @@ una lista que alguien deba mantener.
 `feeder/relay-bordes/drone.mjs` usa `inferencia/bordes/pedir.mjs`, y el `Dockerfile` de la
 raíz copia solo `feeder/`. Hoy no pasa nada, porque nada lo importa. El ticket que dé al relay su
 punto de entrada tiene que decidir su imagen, junto con la del servicio de BObee (F-93).
+
+### F-124 · BObee recibía la cantidad de muestras como si fuera el tiempo · RESUELTO en parte
+
+En `response_time` e `interaction_duration`, el valor de la celda es `proj_durations.n`. A «¿cuánto
+tardamos en responder?» BObee habría contestado con la cantidad de respuestas. Es el mismo
+defecto de F-103 y F-111, en la cara de BObee; nadie lo vio porque sigue apagado. Ahora
+`v_ai_cell_state` da también `duration_sum_ms`, `estado_metrica` y `resumen_hoy` dan
+`segundos_promedio`, y las instrucciones le dicen al modelo qué es cada uno.
+
+Quedan dos partes: `health_latency` sigue siendo una cantidad (F-104, falta la fuente), y el modelo
+tiene orden de decir que no tiene ese tiempo; y las celdas que la caja le da a bob-web llevan
+en `value` la cantidad de muestras, sin el promedio. Eso es contrato con bob-web: se decide
+antes de que esa pantalla pinte una duración.
+
+**Visto de paso, sin arreglar.** La guarda de `slice2-schema` que busca lectores de
+`proj_durations` mira `prosrc`, que está vacío en una función `BEGIN ATOMIC`. Encontró esta vista,
+pero no ve `bob_cell_state`, `bob_cell_rollup` ni las demás funciones que ya la leen.

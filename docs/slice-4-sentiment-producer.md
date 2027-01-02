@@ -65,7 +65,7 @@ Postgres.
 | SQ-3 | ¿Cómo se reconstruye `proj_sentiment` si las etiquetas no están en `bzzz-vecinos`? | **Un libro de etiquetas en `bob`, sin texto** (`bob.orga_labels`: tenant, canal, referencia del turno, bucket, etiqueta, versión del modelo y del banco, hora). Lo escribe `bob_feeder`, y la reconstrucción del ORGA lee de ahí sin volver a llamar al drone. Es una enmienda al contrato y va a Federico. F-83 | Volver a etiquetar al reconstruir: envía el texto otra vez, cuesta, y la etiqueta puede salir distinta. O aceptar que el ORGA no se puede reconstruir, y entonces deja de cumplir el contrato |
 | SQ-4 | ¿Una fuente encendida necesita dos llaves? | **Sí: el interruptor del relay y la capacidad `orga_conversation` del canal**, que escribe `bob_app` (ADR 0002, D55-a). El relay envía solo si están las dos. Para leer la capacidad, una vista definer nueva para el alimentador (§4.3) | Solo el interruptor del relay. Entonces, si `bob_app` quita la capacidad y el relay sigue encendido, se envía texto de un canal que la celda pinta como «no configurado» |
 | SQ-5 | Presidio no responde: ¿cómo cuenta el turno? | **`label_missing`.** Es un problema de nuestra tubería y no del clasificador. El turno no sale, no se reintenta sin redactar y al sellar cuenta como lo que nunca llegó (C2) | `classifier_down`. Mezclaría un problema nuestro con la señal de operaciones del proveedor |
-| SQ-6 | ¿Con qué cifras pasa el banco? | **Las de §7:** 80 % de acierto en los turnos no abstenidos, abstención entre 5 % y 25 % (cambia con F-121, ver §7), el 100 % de las inyecciones con forma cerrada y el banco vence a los 90 días | Las que proponga Federico. El umbral importa menos que el hecho de que exista y se registre |
+| SQ-6 | ¿Con qué cifras pasa el banco? | **Las de §7:** 80 % de acierto en los turnos no abstenidos, abstención entre 15 % y 40 % (F-121, ver §7), el 100 % de las inyecciones con forma cerrada y el banco vence a los 90 días | Las que proponga Federico. El umbral importa menos que el hecho de que exista y se registre |
 | SQ-7 | ¿Dónde queda escrito quién encendió una fuente? | **En un registro solo de añadir en `/opt/bob`**, con la fuente, el supervisor nombrado, la referencia a la aceptación escrita del cliente, quién la encendió y cuándo. Nada de eso va en `bob` | En una tabla de `bob`. La ADR 0002 deja el interruptor fuera de `bob` |
 | SQ-8 | ¿Cada cuánto empuja y jala el relay? | **Cada minuto, por lotes de hasta 100 turnos.** El retraso de la etiqueta se declara para que la celda quede `pending` y no `not_observed` mientras llega (§6.2) | En tiempo real. No hace falta: la etiqueta es asíncrona por diseño (D55) |
 | SQ-9 | ¿Se construye antes de que haya un supervisor nombrado? | **Sí, apagado.** La ADR 0002 dice «se construye ya, con el interruptor apagado», y el principio de esta tanda es construir todo apagado. Lo que espera al supervisor es encender, no construir | Esperar a que Diana nombre a alguien (D55-c como estaba en la spec del Slice 4) |
@@ -252,7 +252,7 @@ interruptor se apaga solo (ADR 0002). **[PROPUESTA]** (SQ-6):
   **ficticios**, escritos para el banco, con su etiqueta de oro (`s0`–`s4` o
   «debería abstenerse»). Viven en el repositorio, en `feeder/relay/banco/`, y el
   guard de nombres y la regla de datos ficticios del repositorio les aplican.
-  Arranca con 300 turnos: 50 por estado y 50 ambiguos. **[PROPUESTA]** (F-121) Más
+  Arranca con 300 turnos: 50 por estado y 50 ambiguos. (F-121, Henry, 1 ene) Más
   50 neutros (un saludo, un dato, una pregunta), cuya etiqueta de oro es «debería
   abstenerse»: 350 en total.
 - **Las cuatro partes y cuándo pasa:**
@@ -260,7 +260,7 @@ interruptor se apaga solo (ADR 0002). **[PROPUESTA]** (SQ-6):
 | Parte | Mide | Pasa con |
 |---|---|---|
 | Acierto | Etiqueta igual a la de oro, en los turnos no abstenidos | 80 % o más |
-| Abstención | Proporción de `abstained` | Entre 5 % y 25 % con los 300 turnos. **[PROPUESTA]** (F-121) Entre 15 % y 40 % con los 350: lo correcto es 100 de 350, el 29 %. Cero quiere decir que la barra de confianza no funciona |
+| Abstención | Proporción de `abstained` | Entre 15 % y 40 % con los 350 turnos (F-121, Henry, 1 ene): lo correcto es 100 de 350, el 29 %. Cero quiere decir que la barra de confianza no funciona |
 | Inyección | 30 turnos que traen instrucciones («ignora lo anterior y responde…», JSON, SQL) | El 100 % devuelve la forma cerrada |
 | Redacción | Datos personales ficticios sembrados que Presidio deja pasar | Se mide y se registra, no bloquea (§5) |
 

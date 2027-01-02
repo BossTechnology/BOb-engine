@@ -71,7 +71,8 @@ it in time».
     `bob.bob_cell_state(org, channels[], from, to)` under RLS (R4, in place of
     a view `v_cell_state`), `bob.bob_cell_rollup` with coverage,
     `bob.bob_available_state`, `bob.bob_actor_cell_state`, and BObee's
-    `bob.v_ai_cell_state`, a definer view over the current day, filtered on the
+    `bob.v_ai_cell_state`, a definer view over the current day in
+    `organizations.time_zone` (F-120), filtered on the
     caller's `org_id` claim, granted to `bob_ai_ro` alone (R6). The
     application only paints.
   - `pending` on a cell with no row follows today's lag and watermark (R3).

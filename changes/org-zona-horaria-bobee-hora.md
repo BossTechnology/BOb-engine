@@ -1,0 +1,1 @@
+- feat: la organización tiene zona horaria (UTC por defecto) y BObee lee su día local, con una fila por hora y el promedio en segundos de las duraciones; confirmadas las cifras del banco de sentimiento (BOb-50, F-120, F-121, F-124).
